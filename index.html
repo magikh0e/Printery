@@ -476,7 +476,7 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
  * Copyright (C) 2026 magikh0e
  * License: GPL-3.0-or-later (https://www.gnu.org/licenses/gpl-3.0.html)
  */
-const APP_VERSION = '0.3.2';
+const APP_VERSION = '0.3.3';
 
 /* ============================================================
    U — utilities
@@ -7583,6 +7583,10 @@ const Keys = {
 
 const WhatsNew = {
   notes: [
+    ['0.3.3', [
+      'Desktop only. The code that unpacks zips was replaced with a newer version after three security advisories against the old one. None of them could be reached from Printery, but it is fixed anyway, and the updater and the rest of the shell moved up with it.',
+      'One difference you might see when extracting: a zip that stores a file under a full path, like /models/part.stl or one starting with a drive letter, used to have that file refused. It now lands inside the folder you chose, which is where it belongs. Names Windows reserves, such as NUL or anything with a colon in it, are refused.'
+    ]],
     ['0.3.2', [
       'On Windows, if you installed with the .exe, the Start menu, your desktop shortcut and the list of installed apps now say Printery. The app itself still lives in a folder called PrintVault, which is how updates find it, so nothing moves and nothing needs reinstalling. Installs from the .msi keep the old names.'
     ]],
