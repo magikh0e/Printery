@@ -110,20 +110,26 @@ if [ -n "$HF" ] && [ "$HF" != "$HF_OLD" ]; then
   echo "   Corrected"
 fi
 
-# The AppImage size is printed on the button and is the one number a version
-# replace cannot fix. Decimal MB, not MiB: it is what someone compares against
-# what their browser shows while it downloads, and browsers count in millions.
-# Dividing by 1048576 would quietly relabel an 82 MB file as 78 MB.
-say "Sizing the AppImage"
-AP=$(gh release view "desktop-v$VER" --repo "$REPO" --json assets \
-       --jq '.assets[] | select(.name | endswith(".AppImage")) | "\(.name) \(.size)"' 2>/dev/null || true)
-if [ -n "${AP:-}" ]; then
-  MB=$(( ( ${AP##* } + 500000 ) / 1000000 ))
-  sed -i "s/\.AppImage, [0-9]\{1,4\} MB/.AppImage, $MB MB/" "$PAGE"
-  echo "   ${AP%% *} is $MB MB"
-else
-  echo "   No AppImage on desktop-v$VER yet, leaving the size alone"
-fi
+# Each platform's main download has its size printed on it, and a size is the
+# one number a version replace cannot fix. Until 2026-12-11 only the AppImage
+# carried one; the msi and dmg joined it when the page started offering each
+# visitor their own platform's installer as one button. Decimal MB, not MiB:
+# it is what someone compares against what their browser shows while it
+# downloads, and browsers count in millions. Dividing by 1048576 would quietly
+# relabel an 82 MB file as 78 MB.
+say "Sizing the main downloads"
+ASSETS=$(gh release view "desktop-v$VER" --repo "$REPO" --json assets \
+       --jq '.assets[] | "\(.name) \(.size)"' 2>/dev/null || true)
+for EXT in AppImage msi dmg; do
+  AP=$(printf '%s\n' "$ASSETS" | grep -E "\.$EXT " | head -1 || true)
+  if [ -n "${AP:-}" ]; then
+    MB=$(( ( ${AP##* } + 500000 ) / 1000000 ))
+    sed -i "s/\.$EXT, [0-9]\{1,4\} MB/.$EXT, $MB MB/" "$PAGE"
+    echo "   ${AP%% *} is $MB MB"
+  else
+    echo "   No .$EXT on desktop-v$VER yet, leaving its size alone"
+  fi
+done
 
 # The part that matters. Every link the page offers has to be a file that
 # exists, checked against the release rather than against the shape of the URL.
