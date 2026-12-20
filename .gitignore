@@ -82,3 +82,7 @@ __pycache__/
 # cuts the reel, so a fresh clone rebuilds it from the scripts rather than
 # carrying megabytes of mp4 around in git forever.
 promo/
+
+# Impeccable design tooling: critique snapshots and the detector's ignore list.
+# Local working state for reviewing the site, not part of what ships.
+.impeccable/
