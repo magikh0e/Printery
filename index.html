@@ -20,7 +20,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Printery — 3D Print Library Manager</title>
+<title>Printery: 3D print library manager</title>
 <meta name="description" content="Local-first 3D print file manager. Index your STL/3MF/gcode folders, tag and search models, track print history, find duplicates, and manage filament. No accounts, no uploads, no tracking.">
 <meta name="author" content="magikh0e">
 <meta name="color-scheme" content="dark light">
@@ -37,8 +37,10 @@
   color-scheme: dark;
   --bg:#0e1014; --bg2:#151920; --bg3:#1c212b; --bg4:#242b38;
   --line:#2a313d; --line2:#3a4453;
-  --txt:#e7eaf0; --dim:#8d97a8; --dim2:#69738a;
-  --acc:#ff8a3d; --accd:#c9662a; --acc-soft:rgba(255,138,61,.13);
+  /* --dim2 was #69738a, 3.0 to 4.0:1 on these surfaces, and it carries a lot
+     of small text. This clears 4.5:1 on everything but the deepest chip. */
+  --txt:#e7eaf0; --dim:#8d97a8; --dim2:#8590a3;
+  --acc:#ff8a3d; --accd:#c9662a; --acc-soft:rgba(255,138,61,.13); --acc-tx:var(--acc);
   --ok:#3ddc97; --warn:#ffd166; --bad:#ff6060; --info:#5aa9ff;
   --r:10px; --r2:14px;
   --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
@@ -49,8 +51,13 @@ html[data-theme=light]{
   color-scheme: light;
   --bg:#f6f7f9; --bg2:#fff; --bg3:#f0f2f5; --bg4:#e4e8ee;
   --line:#dde2e9; --line2:#c6cdd8;
-  --txt:#151a21; --dim:#5f6b7d; --dim2:#8a94a4;
-  --acc:#e06a15; --accd:#b8540c; --acc-soft:rgba(224,106,21,.1);
+  /* The light theme used to inherit the dark theme's status colours, which are
+     made for a dark page: on white --warn was 1.4:1 and --ok 1.8:1. Orange as
+     text was 3.4:1, but darkening --acc itself would sink the dark text on
+     every orange button, so text gets --acc-tx and fills keep --acc. */
+  --txt:#151a21; --dim:#5f6b7d; --dim2:#626c7d;
+  --acc:#e06a15; --accd:#b8540c; --acc-soft:rgba(224,106,21,.1); --acc-tx:#b14f0a;
+  --ok:#127a4c; --warn:#9a6200; --bad:#c62828; --info:#1d65c1;
   --sh:0 1px 2px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.08);
 }
 *{box-sizing:border-box}
@@ -63,9 +70,16 @@ body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 var(--sans);-w
 ::-webkit-scrollbar-thumb:hover{background:var(--dim2)}
 button,input,select,textarea{font:inherit;color:inherit}
 svg{width:16px;height:16px;flex:0 0 auto}   /* fallback size; every specific rule below wins */
-a{color:var(--acc);text-decoration:none}
+a{color:var(--acc-tx);text-decoration:none}
 a:hover{text-decoration:underline}
 h1,h2,h3,h4{margin:0;font-weight:650;letter-spacing:-.01em}
+::placeholder{color:var(--dim);opacity:1}
+/* One focus ring for everything that has not drawn its own. */
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+  .pv-card:hover{transform:none}
+}
 code,kbd,.mono{font-family:var(--mono);font-size:.92em}
 
 /* ---------- layout ---------- */
@@ -74,7 +88,7 @@ code,kbd,.mono{font-family:var(--mono);font-size:.92em}
 .pv-demo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:0 0 auto;
   padding:8px 14px;background:var(--acc-soft);border-bottom:1px solid var(--line);
   font-size:13px;line-height:1.4}
-.pv-demo b{color:var(--acc)}
+.pv-demo b{color:var(--acc-tx)}
 .pv-demo span{color:var(--dim);min-width:0}
 .pv-demo a{margin-left:auto;white-space:nowrap;text-decoration:none;font-weight:600;
   padding:5px 11px;border-radius:7px;background:var(--acc);color:#12141a}
@@ -84,25 +98,29 @@ code,kbd,.mono{font-family:var(--mono);font-size:.92em}
 .pv-top{display:flex;align-items:center;gap:10px;padding:9px 14px;background:var(--bg2);border-bottom:1px solid var(--line);flex:0 0 auto;position:relative;z-index:30}
 .pv-brand{display:flex;align-items:center;gap:9px;font-weight:750;letter-spacing:-.02em;font-size:15px;white-space:nowrap;user-select:none}
 .pv-brand svg{width:22px;height:22px;flex:0 0 auto}
-.pv-brand span i{font-style:normal;color:var(--acc)}
-.pv-ver{font:600 10px/1 var(--mono);color:var(--dim2);background:var(--bg3);border:1px solid var(--line);padding:3px 5px;border-radius:5px}
+.pv-brand span i{font-style:normal;color:var(--acc-tx)}
+.pv-ver{font:600 11px/1 var(--mono);color:var(--dim);background:var(--bg3);border:1px solid var(--line);padding:4px 6px;border-radius:5px;cursor:pointer}
+.pv-ver:hover{color:var(--txt);border-color:var(--line2)}
 
 .pv-search{flex:1;max-width:520px;position:relative;display:flex;align-items:center}
 .pv-search svg{position:absolute;left:10px;width:15px;height:15px;color:var(--dim2);pointer-events:none}
 .pv-search input{width:100%;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:8px 30px 8px 32px;outline:none}
 .pv-search input:focus{border-color:var(--acc);background:var(--bg)}
-.pv-search kbd{position:absolute;right:8px;font:600 10px/1 var(--mono);color:var(--dim2);background:var(--bg4);border:1px solid var(--line);padding:3px 5px;border-radius:4px}
+.pv-search kbd{position:absolute;right:8px;font:600 11px/1 var(--mono);color:var(--dim2);background:var(--bg4);border:1px solid var(--line);padding:3px 5px;border-radius:4px}
 .pv-search input:focus + kbd{display:none}
 
 .pv-top .sp{flex:1}
 .pv-tabs{display:flex;gap:2px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--line);flex:0 0 auto;overflow-x:auto;scrollbar-width:none}
+/* On a phone the tabs run past the edge. A fade says there is more, and the
+   active one is scrolled into view when it changes. */
+.pv-tabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 44px),transparent);-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 44px),transparent)}
 .pv-tabs::-webkit-scrollbar{display:none}
 .pv-tab{display:flex;align-items:center;gap:7px;background:none;border:0;border-bottom:2px solid transparent;padding:9px 13px;color:var(--dim);cursor:pointer;white-space:nowrap;font-weight:550;transition:color .12s}
 .pv-tab svg{width:15px;height:15px}
 .pv-tab:hover{color:var(--txt)}
-.pv-tab.on{color:var(--acc);border-bottom-color:var(--acc)}
-.pv-tab .ct{font:600 10px/1 var(--mono);background:var(--bg4);color:var(--dim);padding:3px 5px;border-radius:20px;min-width:18px;text-align:center}
-.pv-tab.on .ct{background:var(--acc-soft);color:var(--acc)}
+.pv-tab.on{color:var(--acc-tx);border-bottom-color:var(--acc)}
+.pv-tab .ct{font:600 11px/1 var(--mono);background:var(--bg4);color:var(--dim);padding:3px 5px;border-radius:20px;min-width:18px;text-align:center}
+.pv-tab.on .ct{background:var(--acc-soft);color:var(--acc-tx)}
 
 .pv-body{flex:1;display:flex;min-height:0}
 .pv-side{width:232px;flex:0 0 auto;background:var(--bg2);border-right:1px solid var(--line);overflow-y:auto;padding:10px 0 40px}
@@ -122,20 +140,21 @@ button.hide-lg{display:none}
 
 /* ---------- sidebar ---------- */
 .pv-sg{margin-bottom:6px}
-.pv-sh{display:flex;align-items:center;gap:6px;padding:7px 14px 5px;font:650 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--dim2)}
+.pv-sh{display:flex;align-items:center;gap:6px;padding:9px 14px 5px;font:650 12px/1 var(--sans);color:var(--dim)}
 .pv-sh button{margin-left:auto;background:none;border:0;color:var(--dim2);cursor:pointer;padding:2px;display:flex;border-radius:4px}
-.pv-sh button:hover{color:var(--acc);background:var(--bg4)}
+.pv-sh button:hover{color:var(--acc-tx);background:var(--bg4)}
 .pv-sh svg{width:13px;height:13px}
-.pv-si{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:6px 14px;color:var(--dim);cursor:pointer;text-align:left;font-size:13px;border-left:2px solid transparent}
+.pv-si{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:6px 14px;color:var(--dim);cursor:pointer;text-align:left;font-size:13px}
 .pv-si:hover{background:var(--bg3);color:var(--txt)}
-.pv-si.on{background:var(--acc-soft);color:var(--acc);border-left-color:var(--acc);font-weight:600}
+.pv-si.on{background:var(--acc-soft);color:var(--acc-tx);font-weight:600}
 .pv-si svg{width:14px;height:14px;flex:0 0 auto;opacity:.85}
 .pv-si .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pv-si .c{font:600 10px/1 var(--mono);color:var(--dim2)}
+.pv-si .c{font:600 11px/1 var(--mono);color:var(--dim2)}
+.pv-si.on .c{color:var(--acc-tx)}
 .pv-si .dot{width:9px;height:9px;border-radius:3px;flex:0 0 auto}
 .pv-root{position:relative}
 .pv-root .x{opacity:0;background:none;border:0;color:var(--dim2);cursor:pointer;padding:2px;display:flex}
-.pv-root:hover .x{opacity:1}
+.pv-root:hover .x,.pv-root .x:focus-visible{opacity:1}
 .pv-root .x:hover{color:var(--bad)}
 
 /* ---------- buttons ---------- */
@@ -156,16 +175,16 @@ button.hide-lg{display:none}
 .seg{display:flex;background:var(--bg3);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{background:none;border:0;padding:6px 10px;color:var(--dim);cursor:pointer;display:flex;align-items:center;gap:5px;font-size:12.5px}
 .seg button:hover{color:var(--txt);background:var(--bg4)}
-.seg button.on{background:var(--acc-soft);color:var(--acc)}
+.seg button.on{background:var(--acc-soft);color:var(--acc-tx)}
 .seg button svg{width:14px;height:14px}
 
 /* ---------- forms ---------- */
 .f{display:block;margin-bottom:12px}
-.f>label{display:block;font-size:11.5px;font-weight:600;color:var(--dim);margin-bottom:5px;letter-spacing:.02em}
+.f>label{display:block;font-size:12.5px;font-weight:600;color:var(--dim);margin-bottom:5px}
 .f input,.f select,.f textarea{width:100%;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none}
 .f input:focus,.f select:focus,.f textarea:focus{border-color:var(--acc);background:var(--bg)}
 .f textarea{resize:vertical;min-height:70px;font-family:inherit}
-.f .hint{font-size:11.5px;color:var(--dim2);margin-top:4px}
+.f .hint{font-size:12.5px;color:var(--dim2);margin-top:4px;max-width:72ch}
 .fr{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 .fr3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 12px}
 input[type=color]{padding:2px;height:36px;cursor:pointer}
@@ -181,9 +200,9 @@ input[type=checkbox]{width:auto;accent-color:var(--acc);cursor:pointer}
   background:var(--bg);z-index:-1}
 @media(max-width:700px){.pv-bar.stick{top:0}}
 .pv-bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:14px}
-.pv-bar h2{font-size:19px;margin-right:2px}
+.pv-bar h2{font-size:23px;margin-right:2px;letter-spacing:-.02em}
 .pv-bar .sp{flex:1}
-.pv-bar .cnt{color:var(--dim2);font:500 12.5px/1 var(--mono)}
+.pv-bar .cnt{color:var(--dim);font:500 12.5px/1 var(--mono)}
 
 /* ---------- model grid ---------- */
 .pv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:13px}
@@ -200,58 +219,69 @@ input[type=checkbox]{width:auto;accent-color:var(--acc);cursor:pointer}
 .pv-thumb .ph svg{width:44px;height:44px}
 .pv-thumb .badges{position:absolute;top:6px;left:6px;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 12px)}
 .pv-thumb .fav{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.5);backdrop-filter:blur(6px);border:0;border-radius:7px;padding:5px;cursor:pointer;color:#fff;display:flex;opacity:0;transition:opacity .13s}
-.pv-card:hover .fav,.pv-thumb .fav.on{opacity:1}
+.pv-card:hover .fav,.pv-card:focus-within .fav,.pv-thumb .fav:focus-visible,.pv-thumb .fav.on{opacity:1}
+@media(pointer:coarse){.pv-thumb .fav{opacity:1;padding:9px}}
 .pv-thumb .fav.on{color:var(--warn)}
 .pv-thumb .fav svg{width:14px;height:14px}
-.bdg{font:650 9.5px/1 var(--mono);letter-spacing:.04em;padding:4px 5px;border-radius:5px;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);color:#dfe4ec;text-transform:uppercase}
-.bdg.ok{background:rgba(61,220,151,.9);color:#052a1b}
+.bdg{font:650 11px/1 var(--sans);padding:4px 6px;border-radius:5px;background:rgba(0,0,0,.6);backdrop-filter:blur(6px);color:#e8ecf2}
+.bdg.ok{background:rgba(61,220,151,.92);color:#052a1b}
+.bdg.warn{background:rgba(255,209,102,.92);color:#2b1f02}
 .bdg.acc{background:rgba(255,138,61,.92);color:#26120a}
 .bdg.bad{background:rgba(255,96,96,.9);color:#2b0707}
 .pv-meta{padding:9px 10px 10px;display:flex;flex-direction:column;gap:5px;flex:1}
 .pv-meta .t{font-weight:600;font-size:13px;line-height:1.32;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
-.pv-meta .s{font:500 11px/1 var(--mono);color:var(--dim2);display:flex;gap:7px;flex-wrap:wrap;margin-top:auto}
+.pv-meta .s{font:500 11.5px/1 var(--mono);color:var(--dim2);display:flex;gap:4px 9px;flex-wrap:wrap;margin-top:auto}
 .pv-tags{display:flex;gap:4px;flex-wrap:wrap}
-.tg{font-size:10.5px;font-weight:550;padding:2.5px 6px;border-radius:5px;background:var(--bg4);color:var(--dim);white-space:nowrap}
-.tg.a{background:var(--acc-soft);color:var(--acc)}
+.tg{font-size:11.5px;font-weight:550;padding:3px 7px;border-radius:5px;background:var(--bg4);color:var(--dim);white-space:nowrap}
+.tg.a{background:var(--acc-soft);color:var(--acc-tx)}
 
 /* ---------- list rows ---------- */
 .pv-rows{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--bg2)}
 .pv-row{display:flex;align-items:center;gap:11px;padding:8px 11px;border-bottom:1px solid var(--line);cursor:pointer}
 .pv-row:last-child{border-bottom:0}
 .pv-row:hover{background:var(--bg3)}
+.pv-row:focus{outline:none}
+.pv-row:focus-visible{outline:2px solid var(--acc);outline-offset:-2px;background:var(--bg3)}
+.pv-row.sel{background:var(--acc-soft)}
+.pv-rows-h{display:flex;gap:11px;padding:7px 11px;border-bottom:1px solid var(--line);font:600 12px/1 var(--sans);color:var(--dim)}
+.pv-rows-h .nm{flex:1;padding-left:53px}
+.pv-rows-h .col{flex:0 0 auto;text-align:right}
 .pv-row .th{width:42px;height:34px;border-radius:6px;background:var(--bg4);flex:0 0 auto;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--dim2)}
 .pv-row .th img{width:100%;height:100%;object-fit:cover}
 .pv-row .th svg{width:17px;height:17px;opacity:.5}
 .pv-row .nm{flex:1;min-width:0}
 .pv-row .nm b{display:block;font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pv-row .nm small{color:var(--dim2);font:500 11px/1.4 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.pv-row .nm small{color:var(--dim2);font:500 11.5px/1.4 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .pv-row .col{font:500 12px/1 var(--mono);color:var(--dim);flex:0 0 auto;text-align:right}
 
 /* ---------- misc blocks ---------- */
 .pv-empty{text-align:center;padding:64px 20px;color:var(--dim)}
-.pv-empty svg{width:52px;height:52px;opacity:.22;margin-bottom:14px}
-.pv-empty h3{font-size:16px;margin-bottom:6px;color:var(--txt)}
-.pv-empty p{max-width:440px;margin:0 auto 16px;font-size:13px;line-height:1.6}
+.pv-empty>svg{width:52px;height:52px;opacity:.22;margin-bottom:14px}
+.pv-empty h3{font-size:18px;margin-bottom:8px;color:var(--txt)}
+.pv-empty p{max-width:460px;margin:0 auto 16px;font-size:14px;line-height:1.6}
 .panel{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r2);padding:15px;margin-bottom:14px}
 .panel>h3{font-size:14px;margin-bottom:11px;display:flex;align-items:center;gap:7px}
-.panel>h3 svg{width:15px;height:15px;color:var(--acc)}
+.panel>h3 svg{width:15px;height:15px;color:var(--acc-tx)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:11px;margin-bottom:16px}
 .stat{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r2);padding:12px 13px}
-.stat .k{font-size:10.5px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2);margin-bottom:5px}
+.stat .k{font-size:12.5px;font-weight:600;color:var(--dim);margin-bottom:5px}
 .stat .v{font:700 21px/1.1 var(--mono);letter-spacing:-.02em}
-.stat .sub{font-size:11.5px;color:var(--dim2);margin-top:3px}
-.note{background:var(--bg3);border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:8px;padding:10px 12px;font-size:12.5px;color:var(--dim);line-height:1.6;margin-bottom:13px}
+.stat .sub{font-size:12.5px;color:var(--dim2);margin-top:3px}
+.note{background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;color:var(--dim);line-height:1.6;margin-bottom:13px;max-width:78ch}
 .note b{color:var(--txt)}
-.note.bad{border-left-color:var(--bad)}
-.note.ok{border-left-color:var(--ok)}
+.note.bad{background:rgba(255,96,96,.08);border-color:rgba(255,96,96,.4)}
+.note.ok{background:rgba(61,220,151,.07);border-color:rgba(61,220,151,.35)}
+.panel .note{background:none;border:0;padding:0;border-radius:0}
+.panel .note.bad b,.panel .note.bad{color:var(--bad)}
+.panel p{max-width:78ch}
 hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:12.5px}
-.kv dt{color:var(--dim2);font-weight:550}
+.kv dt{color:var(--dim);font-weight:550}
 .kv dd{margin:0;font-family:var(--mono);font-size:12px;word-break:break-all}
 
 /* ---------- table ---------- */
 table.t{width:100%;border-collapse:collapse;font-size:13px}
-table.t th{text-align:left;font:650 10.5px/1 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--dim2);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:pointer;user-select:none}
+table.t th{text-align:left;font:650 12px/1 var(--sans);color:var(--dim);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:pointer;user-select:none}
 table.t th:hover{color:var(--txt)}
 table.t td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.t tr:last-child td{border-bottom:0}
@@ -278,9 +308,13 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
 
 /* ---------- toast ---------- */
 .pv-toasts{position:fixed;bottom:18px;right:18px;z-index:200;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
-.pv-toast{background:var(--bg3);border:1px solid var(--line2);border-left:3px solid var(--acc);border-radius:9px;padding:10px 14px;box-shadow:var(--sh);font-size:13px;animation:slide .18s ease-out;max-width:380px;pointer-events:auto}
-.pv-toast.ok{border-left-color:var(--ok)}
-.pv-toast.bad{border-left-color:var(--bad)}
+.pv-toast{display:flex;align-items:flex-start;gap:10px;background:var(--bg3);border:1px solid var(--line2);border-radius:9px;padding:10px 12px 10px 14px;box-shadow:var(--sh);font-size:13px;animation:slide .18s ease-out;max-width:400px;pointer-events:auto}
+.pv-toast .tx{flex:1;min-width:0}
+.pv-toast .tx-x{background:none;border:0;color:var(--dim);cursor:pointer;padding:0 2px;font-size:16px;line-height:1;margin-top:-1px}
+.pv-toast .tx-x:hover{color:var(--txt)}
+.pv-toast .tx-a{background:none;border:0;color:var(--acc-tx);cursor:pointer;font-weight:650;padding:0;white-space:nowrap}
+.pv-toast.ok{border-color:rgba(61,220,151,.45)}
+.pv-toast.bad{border-color:rgba(255,96,96,.55)}
 @keyframes slide{from{opacity:0;transform:translateX(20px)}}
 
 /* ---------- progress ---------- */
@@ -289,8 +323,8 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
 .pv-prog .lbl{font-size:12.5px;color:var(--dim);flex:0 0 auto;min-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pv-prog .track{flex:1;height:5px;background:var(--bg4);border-radius:4px;overflow:hidden}
 .pv-prog .fill{height:100%;background:var(--acc);width:0;transition:width .18s;border-radius:4px}
-.pv-prog .pct{font:600 12px/1 var(--mono);color:var(--acc);min-width:44px;text-align:right}
-.pv-prog .prog-note{font-size:11.5px;color:var(--dim2);max-width:340px;line-height:1.4;flex:0 1 auto}
+.pv-prog .pct{font:600 12px/1 var(--mono);color:var(--acc-tx);min-width:44px;text-align:right}
+.pv-prog .prog-note{font-size:12.5px;color:var(--dim2);max-width:340px;line-height:1.4;flex:0 1 auto}
 @media(max-width:1100px){.pv-prog .prog-note{display:none}}
 .spin{width:14px;height:14px;border:2px solid var(--line2);border-top-color:var(--acc);border-radius:50%;animation:sp .7s linear infinite;flex:0 0 auto}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -343,30 +377,33 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
 .tbdrop.on{display:block}
 .tbdrop button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--txt);
   font:inherit;font-size:13.5px;padding:8px 12px;cursor:pointer}
-.tbdrop button:hover,.tbdrop button.on{background:var(--bg3);color:var(--acc)}
+.tbdrop button:hover,.tbdrop button.on{background:var(--bg3);color:var(--acc-tx)}
 .filerow{display:flex;align-items:center;gap:9px;padding:7px 10px;background:var(--bg2);font-size:12.5px}
 .filerow:hover{background:var(--bg3)}
 .filerow svg{width:15px;height:15px;flex:0 0 auto;color:var(--dim2)}
 .filerow .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:11.5px}
-.filerow .z{font:500 11px/1 var(--mono);color:var(--dim2);flex:0 0 auto}
-.ext{font:650 9.5px/1 var(--mono);padding:3px 5px;border-radius:4px;background:var(--bg4);color:var(--dim);text-transform:uppercase;flex:0 0 auto}
+.filerow .z{font:500 11.5px/1 var(--mono);color:var(--dim2);flex:0 0 auto}
+.ext{font:650 11px/1 var(--mono);padding:3px 5px;border-radius:4px;background:var(--bg4);color:var(--dim);text-transform:uppercase;flex:0 0 auto}
 .ext.stl{background:rgba(90,169,255,.16);color:#7cbaff}
 .ext.tmf{background:rgba(61,220,151,.16);color:var(--ok)}
-.ext.gcode{background:var(--acc-soft);color:var(--acc)}
+.ext.gcode{background:var(--acc-soft);color:var(--acc-tx)}
 .ext.img{background:rgba(190,140,255,.16);color:#c39bff}
+html[data-theme=light] .ext.stl{color:#2f6fb8}
+html[data-theme=light] .ext.img{color:#7d4fc4}
 
 /* ---------- dupe groups ---------- */
 .dupe{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r2);margin-bottom:11px;overflow:hidden}
 .dupe-h{display:flex;align-items:center;gap:10px;padding:10px 13px;background:var(--bg3);border-bottom:1px solid var(--line);font-size:13px}
-.dupe-h .hash{font:500 10.5px/1 var(--mono);color:var(--dim2)}
+.dupe-h .hash{font:500 11.5px/1 var(--mono);color:var(--dim2)}
 .dupe-h .sp{flex:1}
 .dupe-f{display:flex;align-items:center;gap:9px;padding:8px 13px;border-bottom:1px solid var(--line);font-size:12.5px}
 .dupe-f:last-child{border-bottom:0}
 .dupe-f .p{flex:1;min-width:0;font-family:var(--mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
 .dupe-f.keep{background:rgba(61,220,151,.05)}
+.dupe-f .why{font-size:12px;color:var(--dim2);flex:0 0 auto}
 
 /* ---------- filament swatch ---------- */
-.sw{width:22px;height:22px;border-radius:6px;border:1px solid var(--line2);flex:0 0 auto;box-shadow:inset 0 -6px 10px rgba(0,0,0,.18)}
+.sw{display:inline-block;vertical-align:middle;width:22px;height:22px;border-radius:6px;border:1px solid var(--line2);flex:0 0 auto;box-shadow:inset 0 -6px 10px rgba(0,0,0,.18)}
 .bar{height:6px;background:var(--bg4);border-radius:4px;overflow:hidden;min-width:70px}
 .bar i{display:block;height:100%;border-radius:4px;background:var(--acc)}
 .bar i.low{background:var(--bad)}
@@ -379,7 +416,9 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
 .qcard .th svg{width:18px;height:18px;color:var(--dim2);opacity:.5}
 .qcard .nm{flex:1;min-width:0}
 .qcard .nm b{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qcard .nm small{color:var(--dim2);font-size:11.5px}
+.qcard .nm small{color:var(--dim2);font-size:12.5px}
+.qcard .pl{font-size:12px;font-weight:600;flex:0 0 auto;min-width:52px}
+.qcard .pl.hi{color:var(--bad)}.qcard .pl.md{color:var(--warn)}.qcard .pl.lo{color:var(--dim2)}
 /* One row of buttons plus a name is more than a phone is wide. Left as a
    nowrap row the name gets squeezed to nothing and wraps a word per line,
    while the last button hangs off the edge. Let the card wrap instead: name
@@ -395,6 +434,9 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
 /* ---------- responsive ---------- */
 @media(max-width:900px){
   .dt-hero{grid-template-columns:1fr}
+  /* Single column used to make the preview a square as wide as the dialog,
+     780px on a tablet, with everything else below the fold. */
+  .dt-img{aspect-ratio:auto;height:min(40vh,340px)}
   .pv-side{position:fixed;top:0;bottom:0;left:0;z-index:50;box-shadow:0 0 40px rgba(0,0,0,.5);padding-top:14px}
   .pv-side.hide{display:none}
   /* The sidebar is an overlay at this width rather than a column, so it needs
@@ -415,6 +457,49 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
   .hide-sm{display:none!important}
 }
 .hidden{display:none!important}
+.pv-toasts>div{display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.set-ix{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 14px}
+.set-ix a{font-size:12.5px;padding:5px 10px;border-radius:999px;background:var(--bg3);border:1px solid var(--line);color:var(--dim)}
+.set-ix a:hover{color:var(--txt);text-decoration:none;border-color:var(--line2)}
+.q-short{font-size:13px;color:var(--dim);margin:-6px 0 14px;line-height:1.7}
+.q-short b{color:var(--txt);font-weight:600}
+.q-short .bad{color:var(--bad);font-weight:600}
+@media(max-width:640px){
+  .stats{grid-template-columns:repeat(2,1fr);gap:8px}
+  .stat{padding:10px 11px}.stat .v{font-size:17px}.stat .sub{display:none}
+}
+.pv-pop{position:fixed;z-index:150;min-width:230px;max-width:330px;background:var(--bg2);border:1px solid var(--line2);
+  border-radius:10px;box-shadow:var(--sh);padding:5px;animation:pop .12s ease-out}
+.pv-pop button,.pv-pop a{display:flex;align-items:center;gap:9px;width:100%;background:none;border:0;padding:9px 10px;
+  border-radius:7px;color:var(--txt);cursor:pointer;font:inherit;font-size:13.5px;text-align:left;text-decoration:none}
+.pv-pop button:hover,.pv-pop a:hover,.pv-pop button:focus-visible,.pv-pop a:focus-visible{background:var(--bg3);outline:none}
+.pv-pop button svg,.pv-pop a svg{width:15px;height:15px;color:var(--dim)}
+.pv-pop .d,.pv-pop .d svg{color:var(--bad)}
+.pv-pop .z{margin-left:auto;color:var(--dim2);font-size:12px;white-space:nowrap}
+.pv-pop hr{margin:5px 0}
+.pv-pop .pth{font:11.5px/1.45 var(--mono);color:var(--dim2);padding:6px 10px 4px;word-break:break-all}
+.pv-meta .s span+span::before{content:"\00b7";margin-right:9px;color:var(--dim2)}
+.chip-x{background:none;border:0;color:inherit;cursor:pointer;padding:0 2px;font-size:15px;line-height:1;opacity:.75}
+.chip-x:hover{opacity:1}
+.pv-tagq{display:block;width:calc(100% - 28px);margin:2px 14px 6px;background:var(--bg3);border:1px solid var(--line);
+  border-radius:7px;padding:6px 9px;font-size:12.5px;outline:none}
+.pv-tagq:focus{border-color:var(--acc)}
+.pv-welcome-alt{display:flex;gap:9px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+@media(pointer:coarse){
+  .pv-si,.pv-tab,.b,.seg button,.tbdrop button{min-height:44px}
+  .b.ico{min-width:44px}
+  .b.sm{min-height:40px}
+}
+/* The model dialog's actions stay reachable on a phone instead of sitting a
+   screen and a half down. */
+@media(max-width:640px){
+  .pv-mf{position:sticky;bottom:0;background:var(--bg2);border-radius:0 0 16px 16px;z-index:2}
+  .ph-stack thead{display:none}
+  .ph-stack tr{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}
+  .ph-stack td{border:0;padding:0}
+}
+table.t td.nw,table.t td .nw{white-space:nowrap}
+table.t td.trunc{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -426,16 +511,15 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
       <svg viewBox="0 0 32 32" fill="none"><path d="M16 2 3 9v14l13 7 13-7V9z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" opacity=".45"/><path d="M3 9l13 6.6L29 9M16 15.6V30" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" opacity=".45"/><path d="M16 2 3 9l13 6.6L29 9z" fill="var(--acc)" opacity=".9"/></svg>
       <span>Print<i>ery</i></span>
     </div>
-    <span class="pv-ver" id="verTag" role="button" tabindex="0" title="What changed in this version"
-      style="cursor:pointer" onclick="PV.WhatsNew.open()">v0</span>
+    <button type="button" class="pv-ver" id="verTag" title="What changed in this version" onclick="PV.WhatsNew.open()">v0</button>
     <div class="pv-search">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5 18 18"/></svg>
       <input id="q" type="search" placeholder="Search models, tags, files, creators..." autocomplete="off" spellcheck="false">
-      <kbd>/</kbd>
+      <kbd class="kbd-only">/</kbd>
     </div>
     <div class="sp"></div>
     <button class="b sm" id="btnScan"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 7V4a2 2 0 0 1 2-2h3M18 7V4a2 2 0 0 0-2-2h-3M2 13v3a2 2 0 0 0 2 2h3M18 13v3a2 2 0 0 1-2 2h-3M2 10h16"/></svg><span class="hide-sm">Scan</span></button>
-    <button class="b sm p" id="btnAddRoot"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h3.2a1.5 1.5 0 0 1 1.2.6l.8 1.1a1.5 1.5 0 0 0 1.2.6h5.6A1.5 1.5 0 0 1 17 7.8V15a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 2 15z"/><path d="M10 9.5v4M8 11.5h4" stroke-linecap="round"/></svg><span class="hide-sm">Add Folder</span></button>
+    <button class="b sm p" id="btnAddRoot"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h3.2a1.5 1.5 0 0 1 1.2.6l.8 1.1a1.5 1.5 0 0 0 1.2.6h5.6A1.5 1.5 0 0 1 17 7.8V15a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 2 15z"/><path d="M10 9.5v4M8 11.5h4" stroke-linecap="round"/></svg><span class="hide-sm">Add folder</span></button>
     <button class="b g ico" id="btnTheme" title="Toggle theme"></button>
   </header>
 
@@ -458,7 +542,7 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
 </div>
 
 <div class="pv-ovl" id="ovl"><div class="pv-modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle" tabindex="-1"></div></div>
-<div class="pv-toasts" id="toasts"></div>
+<div class="pv-toasts" id="toasts"><div id="toastsPolite" role="status" aria-live="polite"></div><div id="toastsAlert" role="alert" aria-live="assertive"></div></div>
 <div class="pv-prog" id="prog">
   <div class="spin"></div>
   <div class="lbl" id="progLbl">Working...</div>
@@ -479,28 +563,37 @@ table.t .num{font-family:var(--mono);text-align:right;font-size:12px}
 const APP_VERSION = '0.3.3';
 
 /* ============================================================
-   U — utilities
+   U: utilities
    ============================================================ */
 const U = {
   id(p){ return (p||'') + Date.now().toString(36) + Math.random().toString(36).slice(2,8); },
   esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); },
   attr(s){ return U.esc(s).replace(/`/g,'&#96;'); },
   today(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); },
-  bytes(n){ if(n==null) return '—'; if(n<1024) return n+' B';
+  bytes(n){ if(n==null) return '–'; if(n<1024) return n+' B';
     const u=['KB','MB','GB','TB']; let i=-1; do{ n/=1024; i++; }while(n>=1024 && i<3);
     return (n<10?n.toFixed(1):Math.round(n))+' '+u[i]; },
-  dur(min){ if(min==null||!isFinite(min)) return '—'; min=Math.round(min);
+  /* "6h 17m", "1d 2h", "6:17" or plain minutes, to minutes. Blank is null. */
+  parseDur(s){
+    s = String(s||'').trim().toLowerCase(); if(!s) return null;
+    if(/^\d+(\.\d+)?$/.test(s)) return Math.round(parseFloat(s));
+    const hm = s.match(/^(\d+):(\d{1,2})$/); if(hm) return (+hm[1])*60 + (+hm[2]);
+    let t = 0, hit = false;
+    s.replace(/(\d+(?:\.\d+)?)\s*(d|h|m)/g, (_, n, u)=>{ hit = true; t += parseFloat(n) * (u==='d' ? 1440 : u==='h' ? 60 : 1); return ''; });
+    return hit ? Math.round(t) : null;
+  },
+  dur(min){ if(min==null||!isFinite(min)) return '–'; min=Math.round(min);
     const d=Math.floor(min/1440), h=Math.floor(min%1440/60), m=min%60;
     return (d?d+'d ':'')+(h||d?h+'h ':'')+m+'m'; },
-  num(n,d){ return n==null||!isFinite(n) ? '—' : Number(n).toLocaleString(undefined,{maximumFractionDigits:d==null?1:d}); },
+  num(n,d){ return n==null||!isFinite(n) ? '–' : Number(n).toLocaleString(undefined,{maximumFractionDigits:d==null?1:d}); },
   // The currency setting existed and was never read, so everything said $.
-  money(n){ return n==null||!isFinite(n) ? '—' : (Store.settings.currency||'$')+Number(n).toFixed(2); },
+  money(n){ return n==null||!isFinite(n) ? '–' : (Store.settings.currency||'$')+Number(n).toFixed(2); },
   ago(ts){ if(!ts) return 'never'; const s=(Date.now()-ts)/1000;
     if(s<60) return 'just now'; if(s<3600) return Math.floor(s/60)+'m ago';
     if(s<86400) return Math.floor(s/3600)+'h ago'; if(s<2592000) return Math.floor(s/86400)+'d ago';
     return new Date(ts).toLocaleDateString(); },
-  date(d){ if(!d) return '—'; const x = typeof d==='number' ? new Date(d) : new Date(d+'T12:00:00');
-    return isNaN(x) ? '—' : x.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}); },
+  date(d){ if(!d) return '–'; const x = typeof d==='number' ? new Date(d) : new Date(d+'T12:00:00');
+    return isNaN(x) ? '–' : x.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}); },
   ext(name){ const i=name.lastIndexOf('.'); return i<0?'':name.slice(i+1).toLowerCase(); },
   base(path){ const i=path.lastIndexOf('/'); return i<0?path:path.slice(i+1); },
   /* base() for a path that came from the operating system rather than from
@@ -552,6 +645,9 @@ const I = (function(){
     folder: s('<path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h3.2a1.5 1.5 0 0 1 1.2.6l.8 1.1a1.5 1.5 0 0 0 1.2.6h5.6A1.5 1.5 0 0 1 17 7.8V15a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 2 15z"/>'),
     tag: s('<path d="M2.5 9.2V3.8A1.3 1.3 0 0 1 3.8 2.5h5.4a1.3 1.3 0 0 1 .92.38l7 7a1.3 1.3 0 0 1 0 1.84l-5.4 5.4a1.3 1.3 0 0 1-1.84 0l-7-7a1.3 1.3 0 0 1-.38-.92z"/><circle cx="6.3" cy="6.3" r="1.15"/>'),
     star: s('<path d="M10 2.6l2.3 4.75 5.2.72-3.78 3.6.92 5.15L10 14.4l-4.64 2.42.92-5.15L2.5 8.07l5.2-.72z"/>'),
+    starFill: s('<path d="M10 2.6l2.3 4.75 5.2.72-3.78 3.6.92 5.15L10 14.4l-4.64 2.42.92-5.15L2.5 8.07l5.2-.72z" fill="currentColor"/>', ' style="width:12px;height:12px;vertical-align:-1px"'),
+    arrUp: s('<path d="M10 16V4M5 9l5-5 5 5"/>'),
+    arrDown: s('<path d="M10 4v12M5 11l5 5 5-5"/>'),
     print: s('<path d="M5.5 7.5V3.2A.7.7 0 0 1 6.2 2.5h7.6a.7.7 0 0 1 .7.7v4.3"/><rect x="2.5" y="7.5" width="15" height="6" rx="1.3"/><path d="M5.5 13.5v3.3a.7.7 0 0 0 .7.7h7.6a.7.7 0 0 0 .7-.7v-3.3"/>'),
     spool: s('<circle cx="10" cy="10" r="7.3"/><circle cx="10" cy="10" r="2.6"/><path d="M10 2.7v4.7M10 12.6v4.7M2.7 10h4.7M12.6 10h4.7"/>'),
     queue: s('<path d="M3 5h10M3 10h10M3 15h6"/><path d="M15.5 12.5v5M13 15h5"/>'),
@@ -589,7 +685,7 @@ const I = (function(){
 })();
 
 /* ============================================================
-   DB — IndexedDB wrapper (stores + keyval meta)
+   DB: IndexedDB wrapper (stores + keyval meta)
    ============================================================ */
 const STORES = ['meta','roots','files','models','prints','filaments','printers','queue','thumbs'];
 const DB = {
@@ -670,14 +766,14 @@ const DB = {
 };
 
 /* ============================================================
-   Store — in-memory mirror + settings + subscribers
+   Store: in-memory mirror + settings + subscribers
    ============================================================ */
 const Store = {
   roots:[], models:[], files:[], prints:[], filaments:[], printers:[], queue:[], parked:[],
   settings:{
     theme:'dark', accent:'orange', learnedSelect:false, view:'grid', sort:'name', dir:'asc', sidebar:true,
     hashOnScan:false, thumbOnScan:true, thumbSize:320, currency:'$',
-    skipDirs:'node_modules,.git,.svn,$RECYCLE.BIN,System Volume Information,.thumbnails',
+    skipDirs:'node_modules,$RECYCLE.BIN,System Volume Information',
     defaultPrinter:'', costPerHour:0.15, lastScan:0,
     dupeAction:'quarantine', quarantineDir:'_PrintVault_quarantine', keepPrefer:'',
     autoBackup:'weekly', autoBackupAt:0, autoBackupSig:'', autoBackups:[],
@@ -768,17 +864,69 @@ const Store = {
 /* ============================================================
    Toast / Progress / Modal
    ============================================================ */
+/* Toasts go into two live regions, so a screen reader hears them: errors
+   assertively, everything else politely. Errors stay until dismissed, because
+   several of them carry recovery steps that take longer than five seconds to
+   read; the rest leave on their own, but not while the pointer or focus is on
+   them. At most three errors are kept, so a run of failures cannot bury the
+   screen. An action button turns a toast into an undo. */
+/* Every form here is a label above a field, written without for= in a
+   hundred places, so a screen reader announced every field unlabelled. Rather
+   than hand-number them all, pair each .f label with the field under it
+   whenever a dialog or view is drawn. */
+const Forms = {
+  _n:0,
+  label(root){
+    (root || document).querySelectorAll('.f').forEach(f=>{
+      const l = f.querySelector(':scope > label');
+      if(!l || l.htmlFor) return;
+      const c = f.querySelector('input:not([type=hidden]),select,textarea');
+      if(!c) return;
+      if(!c.id) c.id = 'fl' + (++Forms._n);
+      l.htmlFor = c.id;
+    });
+  }
+};
+
 const Toast = {
-  show(msg, kind, ms){
+  show(msg, kind, ms, action){
     const el = document.createElement('div');
     el.className = 'pv-toast' + (kind?' '+kind:'');
-    el.innerHTML = U.esc(msg);
-    document.getElementById('toasts').appendChild(el);
-    setTimeout(()=>{ el.style.transition='opacity .25s,transform .25s'; el.style.opacity='0'; el.style.transform='translateX(16px)';
-      setTimeout(()=>el.remove(),260); }, ms||2800);
+    const tx = document.createElement('span'); tx.className = 'tx'; tx.textContent = msg; el.appendChild(tx);
+    let t = null, done = false;
+    const gone = ()=>{
+      if(done) return; done = true; clearTimeout(t);
+      el.style.transition = 'opacity .25s,transform .25s'; el.style.opacity = '0'; el.style.transform = 'translateX(16px)';
+      setTimeout(()=>el.remove(), 260);
+    };
+    if(action){
+      const a = document.createElement('button'); a.type = 'button'; a.className = 'tx-a'; a.textContent = action.label;
+      a.onclick = ()=>{ gone(); action.run(); };
+      el.appendChild(a);
+    }
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'tx-x';
+    x.setAttribute('aria-label', 'Dismiss'); x.textContent = '\u00d7'; x.onclick = gone;
+    el.appendChild(x);
+    const box = document.getElementById(kind === 'bad' ? 'toastsAlert' : 'toastsPolite');
+    box.appendChild(el);
+    if(kind === 'bad') while(box.children.length > 3) box.firstChild.remove();
+    const arm = ()=>{ clearTimeout(t); if(kind === 'bad' && !ms) return; t = setTimeout(gone, ms || 2800); };
+    el.addEventListener('mouseenter', ()=>clearTimeout(t));
+    el.addEventListener('mouseleave', arm);
+    el.addEventListener('focusin', ()=>clearTimeout(t));
+    el.addEventListener('focusout', arm);
+    arm();
+    return {close:gone};
   },
   ok(m){ Toast.show(m,'ok'); },
-  err(m, ms){ Toast.show(m,'bad',ms||5000); console.warn('[Printery]', m); }
+  err(m, ms){
+    /* Every disk action in the demo is refused on purpose, and callers prefix
+       their own "Move failed:" and the like, which read as something broken. */
+    if(typeof Demo !== 'undefined' && Demo.on && /The demo has no files on disk/.test(String(m)))
+      return Toast.show('The demo has no files on disk, so this does nothing here. In the app it works on your own folder.', '', 6000);
+    Toast.show(m,'bad',ms); console.warn('[Printery]', m);
+  },
+  undo(m, run){ return Toast.show(m, 'ok', 8000, {label:'Undo', run}); }
 };
 
 const Prog = {
@@ -798,6 +946,46 @@ const Prog = {
 };
 document.getElementById('progCancel').onclick = ()=>{ Prog._cancel = true; Toast.show('Cancelling...'); };
 
+/* A menu that opens beside the button that asked for it. The model's More
+   used to replace the whole model with a dialog of five buttons, with three
+   different ways back out of it. */
+const Pop = {
+  open(anchor, html){
+    Pop.close();
+    const p = document.createElement('div');
+    p.className = 'pv-pop'; p.setAttribute('role', 'menu');
+    p.innerHTML = html;
+    document.body.appendChild(p);
+    const r = anchor.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
+    let left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+    let top = r.bottom + 6;
+    if(top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    p.style.left = left + 'px'; p.style.top = top + 'px';
+    p.querySelectorAll('button,a').forEach(b=>b.setAttribute('role', 'menuitem'));
+    Pop._el = p; Pop._a = anchor;
+    anchor.setAttribute('aria-expanded', 'true');
+    const first = p.querySelector('button,a');
+    if(first) first.focus({preventScroll:true});
+  },
+  close(refocus){
+    if(!Pop._el) return;
+    Pop._el.remove(); Pop._el = null;
+    if(Pop._a){ Pop._a.setAttribute('aria-expanded', 'false'); if(refocus && Pop._a.isConnected) Pop._a.focus(); }
+    Pop._a = null;
+  },
+  /* Items run their action after the menu has gone, so anything that opens a
+     dialog opens over the model, not over the menu. */
+  item(icon, label, action, hint, cls){
+    return '<button type="button" class="'+(cls||'')+'" onclick="PV.Pop.close();'+action+'">'+icon+'<span>'+label+'</span>'+
+      (hint ? '<span class="z">'+hint+'</span>' : '')+'</button>';
+  }
+};
+document.addEventListener('mousedown', e=>{
+  if(Pop._el && !Pop._el.contains(e.target) && !(Pop._a && Pop._a.contains(e.target))) Pop.close();
+}, true);
+window.addEventListener('resize', ()=>Pop.close());
+document.getElementById('ovl').addEventListener('scroll', ()=>Pop.close());
+
 const Modal = {
   _stack:[],
   /* opts.root starts a fresh stack (a top-level screen such as a model page).
@@ -816,6 +1004,7 @@ const Modal = {
       Modal._ret = document.activeElement;
       document.querySelector('.pv-app').inert = true;
     }
+    Modal._dirty = false; Modal._armed = 0;
     if(opts && opts.root) Modal._stack.length = 0;
     else if(wasOpen && m.innerHTML)
       Modal._stack.push({html:m.innerHTML, cls:m.className, scroll:ovl.scrollTop, title:Modal._title});
@@ -834,6 +1023,7 @@ const Modal = {
     ovl.classList.add('on');
     if(!back) ovl.scrollTop = 0;
     TagBox.wire(m);
+    Forms.label(m);
     Modal._focusIn(m);
   },
   /* A form puts you straight in its first field, as it always has. Anything
@@ -848,7 +1038,17 @@ const Modal = {
       'select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
       .filter(e=>e.getClientRects().length);
   },
+  /* A click that lands just outside a dialog, or a stray Esc, used to throw
+     away a half-filled print log. Once anything has been typed, the first of
+     those only warns; doing it again within a few seconds goes through. The
+     Close and Cancel buttons are deliberate, so they never ask. */
+  guard(fn){
+    if(!Modal._dirty || Date.now() - (Modal._armed||0) < 4000){ Modal._dirty = false; return fn(); }
+    Modal._armed = Date.now();
+    Toast.show('You have unsaved changes here. Do that again to discard them.', '', 4000);
+  },
   back(){
+    Modal._dirty = false;
     const prev = Modal._stack.pop();
     if(!prev) return Modal.close();
     const m = document.getElementById('modal'), ovl = document.getElementById('ovl');
@@ -856,6 +1056,7 @@ const Modal = {
     m.innerHTML = prev.html;
     m.querySelectorAll('.tagbox[data-live]').forEach(b=>b.removeAttribute('data-live'));
     TagBox.wire(m);
+    Forms.label(m);
     /* Restoring a dialog puts its markup back, but the 3D view draws into one
        shared canvas element, and that element belonged to the DOM we just
        replaced. What comes back is an inert copy: the model looks like it has
@@ -869,7 +1070,7 @@ const Modal = {
   },
   setBody(html){ const b=document.querySelector('#modal .pv-mb'); if(b) b.innerHTML=html; },
   setTitle(t){ const h=document.querySelector('#modal .pv-mh h3'); if(h){ h.textContent=t; Modal._title=t; } },
-  close(){ Modal._stack.length = 0; document.getElementById('ovl').classList.remove('on');
+  close(){ Modal._stack.length = 0; Modal._dirty = false; document.getElementById('ovl').classList.remove('on');
     document.getElementById('modal').innerHTML='';
     document.querySelector('.pv-app').inert = false;
     /* Back to whatever opened it. Closing often re-renders the library, which
@@ -920,7 +1121,8 @@ const Modal = {
   val(id){ const e=document.getElementById(id); return e ? (e.type==='checkbox'? e.checked : e.value) : ''; },
   num(id){ const v=parseFloat(Modal.val(id)); return isFinite(v)?v:null; }
 };
-document.getElementById('ovl').addEventListener('mousedown', e=>{ if(e.target.id==='ovl') Modal.close(); });
+document.getElementById('ovl').addEventListener('mousedown', e=>{ if(e.target.id==='ovl') Modal.guard(()=>Modal.close()); });
+document.getElementById('modal').addEventListener('input', ()=>{ Modal._dirty = true; });
 document.addEventListener('keydown', e=>{
   /* With the page behind made inert, Tab off the end of the dialog would land
      in the browser's own chrome. Wrap it round instead, both directions. */
@@ -932,7 +1134,26 @@ document.addEventListener('keydown', e=>{
     else if(!e.shiftKey && (i === f.length-1 || !m.contains(a))){ e.preventDefault(); f[0].focus(); }
     return;
   }
-  if(e.key==='Escape' && document.getElementById('ovl').classList.contains('on')) Modal.back();
+  if(Pop._el){
+    if(e.key === 'Escape'){ e.preventDefault(); Pop.close(true); return; }
+    if(e.key === 'Tab'){ Pop.close(); }
+    else if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      e.preventDefault();
+      const it = [...Pop._el.querySelectorAll('button,a')], i = it.indexOf(document.activeElement);
+      const n = e.key === 'ArrowDown' ? (i + 1) % it.length : (i - 1 + it.length) % it.length;
+      if(it[n]) it[n].focus();
+      return;
+    }
+  }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  const ovlOn = document.getElementById('ovl').classList.contains('on');
+  if(e.key==='Escape' && ovlOn) Modal.guard(()=>Modal.back());
+  // Esc with nothing open lets go of a selection
+  else if(e.key==='Escape' && UI.tab==='library' && Library.sel.size && !typing){ Library.sel.clear(); UI.render(); }
+  // 1 to 7 switch views, the order they sit in along the top
+  else if(/^[1-7]$/.test(e.key) && !ovlOn && !typing && !e.ctrlKey && !e.metaKey && !e.altKey){
+    const t = TABS[+e.key - 1]; if(t){ e.preventDefault(); UI.go(t.id); }
+  }
   else if((e.key==='ArrowRight' || e.key==='ArrowLeft') && document.getElementById('vwWrap')
           && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)){
     e.preventDefault(); Viewer.step(e.key==='ArrowRight' ? 1 : -1);
@@ -947,18 +1168,22 @@ document.addEventListener('keydown', e=>{
      told what each card is. Column count is measured from where the cards
      actually sit rather than assumed, because the grid is auto-fill and the
      number changes with the window. */
-  else if(/^(ArrowRight|ArrowLeft|ArrowUp|ArrowDown|Enter|Home|End)$/.test(e.key)
-          && !document.getElementById('ovl').classList.contains('on')
-          && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)){
-    const cards = [...document.querySelectorAll('#v-library .pv-card')];
+  else if(/^(ArrowRight|ArrowLeft|ArrowUp|ArrowDown|Enter|Home|End| |x|f)$/.test(e.key)
+          && !ovlOn && !typing && !e.ctrlKey && !e.metaKey && !e.altKey){
+    /* Cards in grid view and rows in list view, the same keys for both. */
+    const cards = [...document.querySelectorAll('#v-library .pv-card, #v-library .pv-row')];
     if(!cards.length) return;
-    const cur = document.activeElement.closest ? document.activeElement.closest('.pv-card') : null;
+    const cur = document.activeElement.closest ? document.activeElement.closest('.pv-card,.pv-row') : null;
     if(!cur){
       // nothing focused yet: the first arrow press picks up the first card
-      if(e.key !== 'Enter'){ e.preventDefault(); cards[0].focus(); }
+      if(/^Arrow|Home|End/.test(e.key)){ e.preventDefault(); cards[0].focus(); }
       return;
     }
+    if(e.target.closest && e.target.closest('button') && e.target !== cur) return;  // a button inside the card
     if(e.key === 'Enter'){ e.preventDefault(); Detail.open(cur.dataset.id); return; }
+    // Space or x picks the model, like Ctrl-click; f marks it a favourite
+    if(e.key === ' ' || e.key === 'x'){ e.preventDefault(); Library.toggle(cur.dataset.id, true); return; }
+    if(e.key === 'f'){ e.preventDefault(); Library.fav(cur.dataset.id, true); return; }
     const i = cards.indexOf(cur);
     const top = Math.round(cards[0].getBoundingClientRect().top);
     const perRow = Math.max(1, cards.filter(c=>Math.round(c.getBoundingClientRect().top) === top).length);
@@ -1000,7 +1225,7 @@ const GENERIC_DIRS = new Set(['files','file','stl','stls','3mf','3mfs','gcode','
   'split','whole','solid','hollow','scaled','variants','variant','lys','chitubox','ams','no ams']);
 
 /* ============================================================
-   WORKER — hashing + mesh parsing + zip + gcode metadata
+   WORKER: hashing + mesh parsing + zip + gcode metadata
    ============================================================ */
 function pvWorkerMain(){
   const td = new TextDecoder();
@@ -1526,7 +1751,7 @@ const Work = {
 };
 
 /* ============================================================
-   Render — WebGL thumbnail generator
+   Render: WebGL thumbnail generator
    ============================================================ */
 const Render = {
   _gl:null, _cv:null, _prog:null, _size:0,
@@ -1590,8 +1815,11 @@ const Render = {
     const gl = Render.init(W, H);
     const pr = Render._prog;
     gl.viewport(0,0,W,H);
-    const bgc = opt.bg || [0.086,0.098,0.122];
-    gl.clearColor(bgc[0], bgc[1], bgc[2], 1);
+    /* Transparent unless a caller asks for a colour, so a preview sits on
+       whatever its card is drawn on. They used to be baked onto the dark
+       theme's grey, which turned the light theme's grid into black tiles. */
+    if(opt.bg) gl.clearColor(opt.bg[0], opt.bg[1], opt.bg[2], 1);
+    else gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     const ctr = [(bbox.min[0]+bbox.max[0])/2, (bbox.min[1]+bbox.max[1])/2, (bbox.min[2]+bbox.max[2])/2];
@@ -1641,7 +1869,7 @@ const Render = {
 };
 
 /* ============================================================
-   Thumbs — blob store + object URL cache
+   Thumbs: blob store + object URL cache
    ============================================================ */
 const Thumbs = {
   _urls: new Map(),
@@ -1669,7 +1897,7 @@ const Thumbs = {
 };
 
 /* ============================================================
-   FS — filesystem access
+   FS: filesystem access
 
    Two implementations behind one interface, picked at load time. The browser
    build goes through the File System Access API; the desktop build calls into
@@ -2107,7 +2335,7 @@ const FS = (typeof window.__PV_DESKTOP__ === 'string' && window.__TAURI__) ? Des
 
 
 /* ============================================================
-   Img — downscale an image blob to a 4:3 thumbnail
+   Img: downscale an image blob to a 4:3 thumbnail
    ============================================================ */
 async function imgThumb(blob, size){
   const W = size || 320, H = Math.round(W*0.75);
@@ -2136,7 +2364,7 @@ function imageScore(name){
 }
 
 /* ============================================================
-   Meta — the stuff you typed, kept apart from the stuff on disk
+   Meta: the stuff you typed, kept apart from the stuff on disk
 
    Tags, collections, notes and ratings belong to a model, but a model's id
    is built from a root id that's generated fresh every time a folder is
@@ -2235,7 +2463,7 @@ const Meta = {
 };
 
 /* ============================================================
-   Scan — index folders into models + files
+   Scan: index folders into models + files
    ============================================================ */
 const Scan = {
   busy:false,
@@ -2283,14 +2511,16 @@ const Scan = {
   },
 
   unsupported(){
-    Modal.open('Folder access not available',
-      '<div class="note bad"><b>This browser cannot index folders.</b><br>Printery uses the File System Access API, which needs:</div>'+
+    Modal.open('This browser cannot open folders',
+      '<p style="color:var(--dim);line-height:1.65;margin:0 0 12px">Printery needs to read a folder of print files, and only some browsers let a web page do that:</p>'+
       '<ul style="line-height:1.9;color:var(--dim);padding-left:20px;margin:0 0 12px">'+
-      '<li>Chrome, Edge, Opera, or Brave on desktop (not Firefox or Safari)</li>'+
-      '<li>A <b>secure context</b>: served over <code>https://</code> or <code>http://localhost</code></li>'+
+      '<li>Chrome, Edge, Opera or Brave, on a computer. Firefox and Safari cannot.</li>'+
+      '<li>The page has to be served securely: over <code>https://</code>, or from <code>http://localhost</code>.</li>'+
       '</ul>'+
       (!FS.secure ? '<div class="note bad">You are on <code>'+U.esc(location.protocol)+'</code>, which is not a secure context. Serve this file from a local web server, for example:<br><br><code style="display:block;background:var(--bg);padding:8px 10px;border-radius:6px;margin-top:6px">py -m http.server 8080</code><br>then open <code>http://localhost:8080/printvault/</code></div>' : '')+
-      '<p style="color:var(--dim);font-size:12.5px;line-height:1.6;margin:0">Everything else in Printery still works. You can add models, prints, filament, and queue entries by hand.</p>',
+      '<p style="color:var(--dim);font-size:13px;line-height:1.6;margin:0">The desktop app works whatever browser you use, and the demo shows what it does with a library that is not yours.</p>',
+      '<a class="b" href="?demo">Look around the demo</a>'+
+      '<a class="b" href="https://printery.magikh0e.com/#download" target="_blank" rel="noopener noreferrer">Get the desktop app</a>'+
       '<button class="b p" onclick="PV.Modal.close()">Got it</button>');
   },
 
@@ -2372,16 +2602,17 @@ const Scan = {
     if(!roots.length) return Toast.err('No folders to scan. Add one first.');
     Scan.busy = true;
     Prog.start('Preparing scan...');
-    let added = 0, removed = 0, updated = 0;
+    let added = 0, removed = 0, updated = 0, scanned = 0;
     try{
       for(const root of roots){
         if(Prog.cancelled) break;
         if(!(await FS.ensure(root, 'read'))){
           Toast.err(FS.kind === 'desktop'
             ? '"'+root.name+'" is not reachable. If it is a network share, check it is connected.'
-            : 'Permission denied for "'+root.name+'"');
+            : 'Printery lost access to "'+root.name+'". Press Scan and allow access to the folder again.');
           continue;
         }
+        scanned++;
         FS.resetCache();
         await Scan._one(root, s=>{ added+=s.added; removed+=s.removed; updated+=s.updated; });
       }
@@ -2392,6 +2623,9 @@ const Scan = {
       await Store.setting('lastScan', Date.now());
       Store.reindex(); UI.render();
     }
+    // Nothing was reachable: the error above already said why, and a cheerful
+    // "Scan done" after it said the opposite.
+    if(!scanned) return;
     Toast.ok('Scan done: '+added+' new, '+updated+' updated, '+removed+' removed');
     AutoBackup.run();
   },
@@ -2945,17 +3179,20 @@ const Scan = {
 };
 
 /* ============================================================
-   UI — shell, tabs, sidebar, routing
+   UI: shell, tabs, sidebar, routing
    ============================================================ */
 const TABS = [
   {id:'library',  label:'Library',  icon:'cube',  count:()=>Store.models.length},
   {id:'prints',   label:'Prints',   icon:'print', count:()=>Store.prints.length},
   {id:'filament', label:'Filament', icon:'spool', count:()=>Store.filaments.length},
   {id:'queue',    label:'Queue',    icon:'queue', count:()=>Store.queue.filter(q=>q.status!=='done').length},
-  {id:'dupes',    label:'Duplicates', icon:'copy', count:()=>null},
+  {id:'dupes',    label:'Duplicates', icon:'copy', count:()=>Dupes.groups().length || null},
   {id:'stats',    label:'Stats',    icon:'chart', count:()=>null},
   {id:'settings', label:'Settings', icon:'gear',  count:()=>null}
 ];
+
+const QUICK = {fav:'Favorites', unprinted:'Never printed', printed:'Printed', gcode:'Sliced (gcode)',
+               arch:'Archives', untagged:'Untagged', nothumb:'No preview'};
 
 const UI = {
   tab:'library',
@@ -3004,14 +3241,28 @@ const UI = {
     const view = Object.prototype.hasOwnProperty.call(views, UI.tab) ? views[UI.tab] : Library;
     view.render(v);
     Thumbs.hydrate(v);
+    Forms.label(v);
   },
 
   renderTabs(){
-    document.getElementById('tabs').innerHTML = TABS.map(t=>{
+    const tb = document.getElementById('tabs');
+    tb.innerHTML = TABS.map((t,i)=>{
       const c = t.count();
-      return '<button class="pv-tab'+(UI.tab===t.id?' on':'')+'" onclick="PV.UI.go(\''+t.id+'\')">'+I[t.icon]+
+      return '<button class="pv-tab'+(UI.tab===t.id?' on':'')+'"'+(UI.tab===t.id?' aria-current="page"':'')+
+             ' title="'+U.attr(t.label)+' ('+(i+1)+')" onclick="PV.UI.go(\''+t.id+'\')">'+I[t.icon]+
              '<span>'+t.label+'</span>'+(c ? '<span class="ct">'+(c>999?'999+':c)+'</span>' : '')+'</button>';
     }).join('');
+    /* On a phone most of the tabs are past the edge. Keep the current one in
+       view and fade the edge while there is more to scroll to. */
+    const more = ()=>tb.classList.toggle('more', tb.scrollLeft + tb.clientWidth < tb.scrollWidth - 4);
+    const on = tb.querySelector('.pv-tab.on');
+    if(on && tb.scrollWidth > tb.clientWidth){
+      const l = on.offsetLeft, r = l + on.offsetWidth;
+      if(l < tb.scrollLeft) tb.scrollLeft = l - 10;
+      else if(r > tb.scrollLeft + tb.clientWidth) tb.scrollLeft = r - tb.clientWidth + 44;
+    }
+    more();
+    tb.onscroll = more;
   },
 
   renderSide(){
@@ -3033,20 +3284,24 @@ const UI = {
       nothumb: models.filter(m=>!m.thumbId).length,
       arch: models.filter(m=>m.isArchive).length
     };
-    const item = (on, icon, name, count, click, extra)=>
-      '<button class="pv-si'+(on?' on':'')+'" onclick="'+click+'">'+(icon?I[icon]:'')+
+    const item = (on, icon, name, count, click, extra, attrs)=>
+      '<button class="pv-si'+(on?' on':'')+'"'+(on?' aria-current="true"':'')+(attrs||'')+' onclick="'+click+'">'+(icon?I[icon]:'')+
       '<span class="n">'+U.esc(name)+'</span>'+(count!=null?'<span class="c">'+count+'</span>':'')+(extra||'')+'</button>';
+    /* A quick view with nothing in it is hidden, unless you are standing in it.
+       Archives already worked this way and the others did not. */
+    const qv = (key, icon, name)=> (q[key] || f.quick===key)
+      ? item(f.quick===key, icon, name, q[key], "PV.Library.filter('quick','"+key+"')") : '';
 
     let h = '<div class="pv-sg">'+
       '<div class="pv-sh">Library</div>'+
       item(!f.quick && !f.rootId && !f.tag && !f.coll, 'cube', 'All models', models.length, "PV.Library.filter('reset')")+
-      item(f.quick==='fav', 'star', 'Favorites', q.fav, "PV.Library.filter('quick','fav')")+
-      item(f.quick==='unprinted', 'clock', 'Never printed', q.unprinted, "PV.Library.filter('quick','unprinted')")+
-      item(f.quick==='printed', 'check', 'Printed', q.printed, "PV.Library.filter('quick','printed')")+
-      item(f.quick==='gcode', 'print', 'Sliced (gcode)', q.gcode, "PV.Library.filter('quick','gcode')")+
-      (q.arch ? item(f.quick==='arch', 'copy', 'Archives', q.arch, "PV.Library.filter('quick','arch')") : '')+
-      item(f.quick==='untagged', 'tag', 'Untagged', q.untagged, "PV.Library.filter('quick','untagged')")+
-      item(f.quick==='nothumb', 'img', 'No preview', q.nothumb, "PV.Library.filter('quick','nothumb')")+
+      qv('fav', 'star', QUICK.fav)+
+      qv('unprinted', 'clock', QUICK.unprinted)+
+      qv('printed', 'check', QUICK.printed)+
+      qv('gcode', 'print', QUICK.gcode)+
+      qv('arch', 'copy', QUICK.arch)+
+      qv('untagged', 'tag', QUICK.untagged)+
+      qv('nothumb', 'img', QUICK.nothumb)+
       '</div>';
 
     h += '<div class="pv-sg"><div class="pv-sh">Folders<button onclick="PV.Scan.addRoot()" title="Add folder">'+I.plus+'</button></div>';
@@ -3054,7 +3309,7 @@ const UI = {
     Store.roots.forEach(r=>{
       h += '<div class="pv-root">'+item(f.rootId===r.id, 'folder', r.name, r.models||0,
         "PV.Library.filter('root','"+r.id+"')",
-        '<span class="x" onclick="event.stopPropagation();PV.Library.rootMenu(\''+r.id+'\')" title="Folder options">'+I.gear+'</span>')+'</div>';
+        '<span class="x" role="button" tabindex="0" aria-label="Options for '+U.attr(r.name)+'" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();event.stopPropagation();PV.Library.rootMenu(\''+r.id+'\')}" onclick="event.stopPropagation();PV.Library.rootMenu(\''+r.id+'\')" title="Folder options">'+I.gear+'</span>')+'</div>';
     });
     h += '</div>';
 
@@ -3067,16 +3322,32 @@ const UI = {
 
     const tags = Store.allTags();
     if(tags.length){
-      const show = UI._allTags ? tags : tags.slice(0, 18);
+      /* A big library runs to hundreds of tags. The first 18 show, a filter box
+         finds the rest without scrolling through them, and Show all lists them. */
       h += '<div class="pv-sg"><div class="pv-sh">Tags</div>';
-      show.forEach(([t,n])=>{ h += item(f.tag===t, 'tag', t, n, "PV.Library.filter('tag',"+JSON.stringify(t).replace(/"/g,'&quot;')+")"); });
-      if(tags.length > 18) h += '<button class="pv-si" onclick="PV.UI.toggleTags()"><span class="n" style="color:var(--acc)">'+
+      if(tags.length > 18) h += '<input class="pv-tagq" type="search" placeholder="Filter '+tags.length+' tags" aria-label="Filter tags" '+
+        'value="'+U.attr(UI._tagQ||'')+'" oninput="PV.UI.tagFilter(this.value)">';
+      tags.forEach(([t,n],i)=>{
+        const extra = i >= 18 && f.tag !== t;
+        h += item(f.tag===t, 'tag', t, n, "PV.Library.filter('tag',"+JSON.stringify(t).replace(/"/g,'&quot;')+")", '',
+          ' data-tag="'+U.attr(t)+'"'+(extra?' data-extra="1"':'')+(extra && !UI._allTags ? ' hidden' : ''));
+      });
+      if(tags.length > 18) h += '<button class="pv-si tag-more" onclick="PV.UI.toggleTags()"><span class="n" style="color:var(--acc-tx)">'+
         (UI._allTags ? 'Show fewer' : 'Show all '+tags.length+' tags')+'</span></button>';
       h += '</div>';
     }
     side.innerHTML = h;
+    if(UI._tagQ) UI.tagFilter(UI._tagQ, true);
   },
-  toggleTags(){ UI._allTags = !UI._allTags; UI.renderSide(); }
+  toggleTags(){ UI._allTags = !UI._allTags; UI.renderSide(); },
+  tagFilter(q, quiet){
+    UI._tagQ = q;
+    const t = q.trim().toLowerCase(), side = document.getElementById('side');
+    side.querySelectorAll('.pv-si[data-tag]').forEach(b=>{
+      b.hidden = t ? !b.dataset.tag.toLowerCase().includes(t) : (!!b.dataset.extra && !UI._allTags);
+    });
+    const mb = side.querySelector('.tag-more'); if(mb) mb.hidden = !!t;
+  }
 };
 
 /* ============================================================
@@ -3141,12 +3412,13 @@ const Library = {
     if(f.rootId) crumbs.push(['Folder', (Store.root(f.rootId)||{}).name, "PV.Library.filter('root','"+f.rootId+"')"]);
     if(f.tag) crumbs.push(['Tag', f.tag, "PV.Library.filter('tag',"+JSON.stringify(f.tag).replace(/"/g,'&quot;')+")"]);
     if(f.coll) crumbs.push(['Collection', f.coll, "PV.Library.filter('coll',"+JSON.stringify(f.coll).replace(/"/g,'&quot;')+")"]);
-    if(f.quick) crumbs.push(['View', f.quick, "PV.Library.filter('quick','"+f.quick+"')"]);
+    if(f.quick) crumbs.push(['View', QUICK[f.quick] || f.quick, "PV.Library.filter('quick','"+f.quick+"')"]);
     if(f.q) crumbs.push(['Search', f.q, "PV.Library.clearSearch()"]);
 
     let h = '<div class="pv-bar'+(Library.sel.size?' stick':'')+'">'+
       '<button class="b g ico side-col" onclick="PV.Library.toggleSide()" title="Toggle sidebar">'+I.menu+'</button>'+
-      '<h2>'+(f.tag ? U.esc(f.tag) : f.coll ? U.esc(f.coll) : f.rootId ? U.esc((Store.root(f.rootId)||{}).name) : 'All Models')+'</h2>'+
+      '<h2>'+(f.tag ? U.esc(f.tag) : f.coll ? U.esc(f.coll) : f.rootId ? U.esc((Store.root(f.rootId)||{}).name)
+              : f.quick ? U.esc(QUICK[f.quick] || f.quick) : f.q ? 'Search results' : 'All models')+'</h2>'+
       '<span class="cnt">'+all.length.toLocaleString()+(all.length===1?' model':' models')+'</span>'+
       '<div class="sp"></div>'+
       /* Someone who reads carefully and files good bug reports still did not
@@ -3156,27 +3428,32 @@ const Library = {
       (!Library.sel.size && all.length > 1 && !s.learnedSelect
         ? '<span class="z kbd-only" style="color:var(--dim2)">'+
           (U.isMac() ? '⌘' : 'Ctrl')+'-click to pick several</span>' : '')+
-      (Library.sel.size ? '<button class="b sm p" onclick="PV.Library.bulk()">'+I.tag+' Edit '+Library.sel.size+' selected</button>' : '')+
+      (Library.sel.size ? '<button class="b sm p" onclick="PV.Library.bulk()">'+I.tag+' Edit '+Library.sel.size+' selected</button>'+
+        (Library.sel.size < all.length ? '<button class="b sm" onclick="PV.Library.selectAll()">Select all '+all.length.toLocaleString()+'</button>' : '')+
+        '<button class="b sm g" onclick="PV.Library.selNone()" title="Esc">Clear selection</button>' : '')+
       (Library.sel.size && FS.canShare
         ? '<button class="b sm" onclick="PV.Share.open(Array.from(PV.Library.sel))">'+I.share+' Share</button>' : '')+
       (f.quick==='arch' && all.some(m=>m.archiveExt==='zip' || (m.archiveExt==='7z' && FS.list7z))
         ? '<button class="b sm p" onclick="PV.Archive.bulkPrompt()">'+I.dl+' Extract all</button>' : '')+
       '<div class="seg">'+
-        '<button class="'+(s.view==='grid'?'on':'')+'" onclick="PV.Library.setView(\'grid\')" title="Grid">'+I.grid+'</button>'+
-        '<button class="'+(s.view==='list'?'on':'')+'" onclick="PV.Library.setView(\'list\')" title="List">'+I.list+'</button>'+
+        '<button class="'+(s.view==='grid'?'on':'')+'" aria-pressed="'+(s.view==='grid')+'" onclick="PV.Library.setView(\'grid\')" title="Grid view" aria-label="Grid view">'+I.grid+'</button>'+
+        '<button class="'+(s.view==='list'?'on':'')+'" aria-pressed="'+(s.view==='list')+'" onclick="PV.Library.setView(\'list\')" title="List view" aria-label="List view">'+I.list+'</button>'+
       '</div>'+
-      '<select class="b sm" style="padding-right:8px" onchange="PV.Library.setSort(this.value)">'+
+      '<select class="b sm" style="padding-right:8px" aria-label="Sort by" onchange="PV.Library.setSort(this.value)">'+
         [['name','Name'],['recent','File date'],['added','Date added'],['size','Size'],['files','File count'],
          ['printed','Last printed'],['rating','Rating'],['time','Print time']]
         .map(o=>'<option value="'+o[0]+'"'+(s.sort===o[0]?' selected':'')+'>Sort: '+o[1]+'</option>').join('')+
       '</select>'+
-      '<button class="b sm ico" onclick="PV.Library.flipDir()" title="'+(s.dir==='asc'?'Ascending':'Descending')+'">'+
-        (s.dir==='asc' ? I.up : I.dl)+'</button>'+
+      /* Arrows, not the upload and download icons it used to borrow, and the
+         title says what a click does rather than what the state is. */
+      '<button class="b sm ico" onclick="PV.Library.flipDir()" title="'+(s.dir==='asc'?'Sort descending':'Sort ascending')+'" '+
+        'aria-label="'+(s.dir==='asc'?'Sorted ascending. Sort descending':'Sorted descending. Sort ascending')+'">'+
+        (s.dir==='asc' ? I.arrUp : I.arrDown)+'</button>'+
     '</div>';
 
     if(crumbs.length) h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:-6px 0 12px">'+
       crumbs.map(c=>'<span class="tg a" style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px">'+
-        U.esc(c[0])+': <b>'+U.esc(c[1])+'</b><span style="cursor:pointer;opacity:.7" onclick="'+c[2]+'">&times;</span></span>').join('')+
+        U.esc(c[0])+': <b>'+U.esc(c[1])+'</b><button type="button" class="chip-x" aria-label="Remove filter '+U.attr(c[0]+': '+c[1])+'" onclick="'+c[2]+'">&times;</button></span>').join('')+
       '<button class="b g sm" onclick="PV.Library.clearAll()">Clear all</button></div>';
 
     if(!Store.roots.length && !Store.models.length){
@@ -3192,7 +3469,11 @@ const Library = {
 
     h += s.view === 'grid'
       ? '<div class="pv-grid">'+shown.map(Library.card).join('')+'</div>'
-      : '<div class="pv-rows">'+shown.map(Library.row).join('')+'</div>';
+      : '<div class="pv-rows"><div class="pv-rows-h" aria-hidden="true"><span class="nm">Model</span>'+
+          '<span class="col hide-sm" style="width:150px;text-align:left">Tags</span>'+
+          '<span class="col" style="min-width:62px">Files</span><span class="col" style="min-width:66px">Size</span>'+
+          '<span class="col hide-sm" style="min-width:66px">Print time</span><span class="col" style="min-width:50px">Prints</span></div>'+
+          shown.map(Library.row).join('')+'</div>';
 
     if(shown.length < all.length)
       h += '<div style="text-align:center;margin-top:20px"><button class="b" onclick="PV.Library.more()">Show more ('+
@@ -3207,12 +3488,18 @@ const Library = {
       '<h3>Point Printery at your 3D print folders</h3>'+
       '<p>It walks the folders in place and builds an index: models, files, slicer settings from gcode, and preview images. '+
       'Nothing is uploaded and nothing is moved. Everything stays on this machine.</p>'+
-      '<button class="b p" onclick="PV.Scan.addRoot()">'+I.folder+' Choose a folder</button>'+
-      (!FS.supported || !FS.secure ? '<div class="note bad" style="max-width:520px;margin:22px auto 0;text-align:left">'+
-        '<b>Folder indexing is unavailable in this context.</b><br>'+
-        (!FS.secure ? 'You are on <code>'+U.esc(location.protocol)+'</code>. Serve over <code>http://localhost</code> or https.' :
-                      'Use Chrome, Edge, Brave, or Opera on desktop.')+
-        '</div>' : '')+
+      (FS.supported && FS.secure
+        ? '<button class="b p" onclick="PV.Scan.addRoot()">'+I.folder+' Choose a folder</button>'
+        : '<div class="note" style="max-width:520px;margin:6px auto 0;text-align:left">'+
+            (!FS.secure
+              ? 'Browsers only let a page open folders when it is served securely, and this one is on <code>'+U.esc(location.protocol)+'</code>. '+
+                'Open it over <code>https</code> or <code>http://localhost</code>.'
+              : 'This browser cannot open folders, which is what Printery needs. Chrome, Edge, Brave and Opera on a computer can, and so can the desktop app.')+
+          '</div>'+
+          '<div class="pv-welcome-alt">'+
+            '<a class="b p" href="?demo">Look around the demo</a>'+
+            '<a class="b" href="https://printery.magikh0e.com/#download" target="_blank" rel="noopener noreferrer">Get the desktop app</a>'+
+          '</div>')+
       '</div>';
   },
 
@@ -3233,11 +3520,11 @@ const Library = {
         (m.thumbId ? '<img data-thumb="'+U.attr(m.thumbId)+'" alt="" loading="lazy">'
                    : '<span class="ph">'+I.cube+'</span>')+
         (badges ? '<div class="badges">'+badges+'</div>' : '')+
-        '<button class="fav'+(m.favorite?' on':'')+'" onclick="event.stopPropagation();PV.Library.fav(\''+m.id+'\')" title="Favorite">'+I.star+'</button>'+
+        '<button class="fav'+(m.favorite?' on':'')+'" aria-pressed="'+!!m.favorite+'" aria-label="Favourite '+U.attr(m.name)+'" onclick="event.stopPropagation();PV.Library.fav(\''+m.id+'\')" title="Favorite (f)">'+I.star+'</button>'+
       '</div>'+
       '<div class="pv-meta">'+
         '<div class="t-row"><div class="t">'+U.esc(m.name)+'</div>'+
-          '<button class="t-edit" title="Rename" onclick="event.stopPropagation();PV.Library.rename(\''+m.id+'\')">'+I.edit+'</button></div>'+
+          '<button class="t-edit" title="Rename" aria-label="Rename '+U.attr(m.name)+'" onclick="event.stopPropagation();PV.Library.rename(\''+m.id+'\')">'+I.edit+'</button></div>'+
         (tags ? '<div class="pv-tags">'+tags+'</div>' : '')+
         '<div class="s"><span>'+m.fileCount+' file'+(m.fileCount===1?'':'s')+'</span>'+
           '<span>'+U.bytes(m.bytes)+'</span>'+
@@ -3249,32 +3536,54 @@ const Library = {
   row(m){
     const p = Store.modelPrints(m.id);
     const est = m.est || {};
-    return '<div class="pv-row" onclick="PV.Library.click(event,\''+m.id+'\')">'+
+    const sel = Library.sel.has(m.id);
+    return '<div class="pv-row'+(sel?' sel':'')+'" tabindex="0" role="button" data-id="'+U.attr(m.id)+'" aria-label="'+U.attr(m.name)+'"'+
+      (sel?' aria-pressed="true"':'')+' onclick="PV.Library.click(event,\''+m.id+'\')">'+
       '<div class="th">'+(m.thumbId ? '<img data-thumb="'+U.attr(m.thumbId)+'" alt="">' : I.cube)+'</div>'+
-      '<div class="nm"><b>'+(m.favorite?'<span style="color:var(--warn)">&#9733;</span> ':'')+U.esc(m.name)+'</b>'+
+      '<div class="nm"><b>'+(m.favorite?'<span style="color:var(--warn)" aria-label="Favourite">'+I.starFill+'</span> ':'')+U.esc(m.name)+'</b>'+
         '<small>'+U.esc((Store.root(m.rootId)||{}).name||'')+'/'+U.esc(m.path)+'</small></div>'+
-      '<div class="col hide-sm">'+(m.tags||[]).slice(0,2).map(t=>'<span class="tg">'+U.esc(t)+'</span>').join('')+'</div>'+
-      '<div class="col" style="min-width:52px">'+m.fileCount+'f</div>'+
-      '<div class="col" style="min-width:62px">'+U.bytes(m.bytes)+'</div>'+
-      '<div class="col hide-sm" style="min-width:62px">'+(est.timeMin?U.dur(est.timeMin):'—')+'</div>'+
-      '<div class="col" style="min-width:44px;color:'+(p.length?'var(--ok)':'var(--dim2)')+'">'+(p.length||'—')+'</div>'+
+      '<div class="col hide-sm" style="width:150px;text-align:left;overflow:hidden;white-space:nowrap">'+(m.tags||[]).slice(0,2).map(t=>'<span class="tg">'+U.esc(t)+'</span>').join(' ')+'</div>'+
+      '<div class="col" style="min-width:62px">'+m.fileCount+(m.fileCount===1?' file':' files')+'</div>'+
+      '<div class="col" style="min-width:66px">'+U.bytes(m.bytes)+'</div>'+
+      '<div class="col hide-sm" style="min-width:66px">'+(est.timeMin?U.dur(est.timeMin):'\u2013')+'</div>'+
+      '<div class="col" style="min-width:50px;color:'+(p.length?'var(--ok)':'var(--dim2)')+'">'+(p.length ? p.length+'\u00d7' : '\u2013')+'</div>'+
     '</div>';
   },
 
   click(e, id){
-    if(e.ctrlKey || e.metaKey || e.shiftKey){
-      Library.sel.has(id) ? Library.sel.delete(id) : Library.sel.add(id);
-      // You have found it, so stop being told about it.
-      if(!Store.settings.learnedSelect) Store.setting('learnedSelect', true);
-      UI.render(); return;
+    if(e.shiftKey && Library._anchor && Library._anchor !== id){
+      /* Shift picks everything between the last model you picked and this
+         one, in the order they are shown. It used to act like Ctrl. */
+      const ids = Library.list().slice(0, UI.page * UI.PAGE).map(m=>m.id);
+      const a = ids.indexOf(Library._anchor), b = ids.indexOf(id);
+      if(a >= 0 && b >= 0){
+        ids.slice(Math.min(a,b), Math.max(a,b)+1).forEach(x=>Library.sel.add(x));
+        UI.render(); Library._refocus(id); return;
+      }
     }
+    if(e.ctrlKey || e.metaKey || e.shiftKey) return Library.toggle(id);
     Detail.open(id);
   },
-  async fav(id){
+  toggle(id, refocus){
+    Library.sel.has(id) ? Library.sel.delete(id) : Library.sel.add(id);
+    Library._anchor = id;
+    // You have found it, so stop being told about it.
+    if(!Store.settings.learnedSelect) Store.setting('learnedSelect', true);
+    UI.render();
+    if(refocus) Library._refocus(id);
+  },
+  _refocus(id){
+    const el = document.querySelector('#v-library [data-id="'+CSS.escape(id)+'"]');
+    if(el) el.focus({preventScroll:true});
+  },
+  selectAll(){ Library.list().forEach(m=>Library.sel.add(m.id)); UI.render(); },
+  selNone(){ Library.sel.clear(); UI.render(); },
+  async fav(id, refocus){
     const m = Store.model(id); if(!m) return;
     m.favorite = !m.favorite;
     await Store.put('models', m);
     UI.render();
+    if(refocus) Library._refocus(id);
   },
   /* Renaming from the card, without opening the model first. Shares the
      dialog with the detail view, which is why it sets Detail.cur. */
@@ -3301,7 +3610,7 @@ const Library = {
         '<dt>Last scan</dt><dd>'+U.ago(r.lastScan)+'</dd>'+
       '</dl>'+
       '<div class="note">Rescanning picks up new, changed, and deleted files. Your tags, notes, and print history are kept.</div>',
-      '<button class="b d" onclick="PV.Library.removeRoot(\''+id+'\')">'+I.trash+' Remove from library</button>'+
+      '<button class="b d" onclick="PV.Library.removeRoot(\''+id+'\')">'+I.eyeOff+' Stop indexing</button>'+
       '<div class="sp"></div>'+
       '<button class="b" onclick="PV.Library.renameRoot(\''+id+'\')">'+I.edit+' Rename</button>'+
       '<button class="b" onclick="PV.Modal.close()">Close</button>'+
@@ -3328,10 +3637,10 @@ const Library = {
   },
   removeRoot(id){
     const r = Store.root(id); if(!r) return;
-    Modal.confirm('Remove folder?',
+    Modal.confirm('Stop indexing this folder?',
       'This removes <b>'+U.esc(r.name)+'</b> and its '+(r.models||0)+' models from the Printery index, including any tags and notes you added to them. '+
       '<b>No files on disk are touched.</b> Print history entries stay but will point at missing models.',
-      ()=>Scan.removeRoot(id), 'Remove from index', true);
+      ()=>Scan.removeRoot(id), 'Stop indexing', true);
   },
 
   bulk(){
@@ -3383,7 +3692,7 @@ const Library = {
 };
 
 /* ============================================================
-   Detail — single model view
+   Detail: single model view
    ============================================================ */
 const Detail = {
   cur:null,
@@ -3411,27 +3720,27 @@ const Detail = {
       '</div>'+
       '<div style="display:flex;gap:6px;margin-top:8px">'+
         (meshes.length ? '<button class="b sm" style="flex:1" onclick="PV.Viewer.open(\''+meshes[0].id+'\')">'+I.eye+' 3D view</button>' : '')+
-        '<button class="b sm" onclick="PV.Detail.addPhoto()" title="Add a photo of the print">'+I.img+'</button>'+
-        '<button class="b sm" onclick="PV.Detail.regen()" title="Regenerate preview">'+I.refresh+'</button>'+
+        '<button class="b sm" onclick="PV.Detail.addPhoto()" title="Add a photo of the print" aria-label="Add a photo of the print">'+I.img+'</button>'+
+        '<button class="b sm" onclick="PV.Detail.regen()" title="Regenerate preview" aria-label="Regenerate preview">'+I.refresh+'</button>'+
       '</div></div>';
 
     h += '<div>';
     h += '<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:2px">'+
-      '<div style="flex:1;min-width:0"><h2 style="font-size:18px;line-height:1.3;word-break:break-word">'+U.esc(m.name)+'</h2>'+
-      '<div class="mono" style="color:var(--dim2);font-size:11.5px;margin-top:4px;word-break:break-all">'+U.esc(root.name||'')+'/'+U.esc(m.path)+
-        '<button class="b g sm ico" style="margin-left:6px;vertical-align:-5px" title="Rename" '+
+      '<div style="flex:1;min-width:0">'+
+      '<div class="mono" style="color:var(--dim2);font-size:12px;word-break:break-all">'+U.esc(root.name||'')+'/'+U.esc(m.path)+
+        '<button class="b g sm ico" style="margin-left:6px;vertical-align:-5px" title="Rename" aria-label="Rename '+U.attr(m.name)+'" '+
         'onclick="PV.Detail.renameName()">'+I.edit+'</button></div></div>'+
-      '<button class="b g ico" onclick="PV.Detail.fav()" title="Favorite" style="color:'+(m.favorite?'var(--warn)':'var(--dim2)')+'">'+I.star+'</button>'+
+      '<button class="b g ico" onclick="PV.Detail.fav()" title="Favorite" aria-label="Favourite" aria-pressed="'+!!m.favorite+'" style="color:'+(m.favorite?'var(--warn)':'var(--dim2)')+'">'+I.star+'</button>'+
       '</div>';
 
     h += '<div style="margin:10px 0 12px;display:flex;align-items:center;gap:2px">'+
       [1,2,3,4,5].map(n=>'<button class="b g ico" style="padding:3px;color:'+((m.rating||0)>=n?'var(--warn)':'var(--line2)')+
-        '" onclick="PV.Detail.rate('+n+')" title="'+n+' star'+(n>1?'s':'')+'">'+I.star+'</button>').join('')+
-      (m.rating ? '<button class="b g sm" style="margin-left:6px;font-size:11px" onclick="PV.Detail.rate(0)">clear</button>' : '')+
+        '" onclick="PV.Detail.rate('+n+')" title="'+n+' star'+(n>1?'s':'')+'" aria-label="Rate '+n+' star'+(n>1?'s':'')+'" aria-pressed="'+((m.rating||0)===n)+'">'+I.star+'</button>').join('')+
+      (m.rating ? '<button class="b g sm" style="margin-left:6px;font-size:12px" onclick="PV.Detail.rate(0)">Clear rating</button>' : '')+
       '</div>';
 
     h += '<div class="pv-tags" style="margin-bottom:12px">'+
-      ((m.tags||[]).map(t=>'<span class="tg a">'+U.esc(t)+'</span>').join('') || '<span style="color:var(--dim2);font-size:12px">No tags</span>')+
+      ((m.tags||[]).map(t=>'<span class="tg">'+U.esc(t)+'</span>').join('') || '<span style="color:var(--dim2);font-size:12.5px">No tags</span>')+
       ((m.collections||[]).map(c=>'<span class="tg" style="display:inline-flex;align-items:center;gap:4px">'+
         '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" style="width:11px;height:11px">'+
         '<path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h3.2a1.5 1.5 0 0 1 1.2.6l.8 1.1a1.5 1.5 0 0 0 1.2.6h5.6A1.5 1.5 0 0 1 17 7.8V15a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 2 15z"/></svg>'+
@@ -3475,9 +3784,9 @@ const Detail = {
         /* One contextual action and a menu, rather than five icons. Five made
            the row scroll sideways on a phone and gave every file the same
            visual weight as the thing you came to do. */
-        (['stl','3mf','obj'].includes(f.ext) ? '<button class="b g sm ico" title="3D view" onclick="PV.Viewer.open(\''+f.id+'\')">'+I.eye+'</button>' : '')+
-        (f.kind==='image' ? '<button class="b g sm ico" title="Use as cover" onclick="PV.Detail.setCover(\''+f.id+'\')">'+I.img+'</button>' : '')+
-        '<button class="b g sm ico" title="More" onclick="PV.Detail.fileMenu(\''+f.id+'\')">'+I.dots+'</button>'+
+        (['stl','3mf','obj'].includes(f.ext) ? '<button class="b g sm ico" title="3D view" aria-label="View '+U.attr(f.name)+' in 3D" onclick="PV.Viewer.open(\''+f.id+'\')">'+I.eye+'</button>' : '')+
+        (f.kind==='image' ? '<button class="b g sm ico" title="Use as cover" aria-label="Use '+U.attr(f.name)+' as cover" onclick="PV.Detail.setCover(\''+f.id+'\')">'+I.img+'</button>' : '')+
+        '<button class="b g sm ico" title="More" aria-label="More for '+U.attr(f.name)+'" aria-haspopup="menu" onclick="PV.Detail.fileMenu(\''+f.id+'\', this)">'+I.dots+'</button>'+
         '</div>';
     }).join('');
     h += '</div>';
@@ -3486,11 +3795,11 @@ const Detail = {
 
     h += '<hr><div style="display:flex;align-items:center;gap:10px;margin-bottom:9px">'+
       '<h3 style="font-size:13px;color:var(--dim);flex:1">Print history ('+prints.length+')</h3>'+
-      '<button class="b sm" onclick="PV.Prints.log(\''+m.id+'\')">'+I.plus+' Log a print</button></div>';
+      '<button class="b sm" onclick="PV.Prints.log(\''+m.id+'\')">'+I.plus+' Log print</button></div>';
     if(!prints.length){
       h += '<div style="color:var(--dim2);font-size:12.5px;padding:6px 0">Never printed. Log one after it comes off the bed and the settings will be here next time.</div>';
     } else {
-      h += '<div class="tw"><table class="t"><thead><tr><th>Date</th><th>Result</th><th>Printer</th><th>Filament</th>'+
+      h += '<div class="tw"><table class="t ph-stack"><thead><tr><th>Date</th><th>Result</th><th>Printer</th><th>Filament</th>'+
            '<th class="num">Layer</th><th class="num">Grams</th><th class="num">Time</th><th>Notes</th><th></th></tr></thead><tbody>'+
            prints.map(p=>Prints.row(p, true)).join('')+'</tbody></table></div>';
     }
@@ -3503,7 +3812,7 @@ const Detail = {
      you reach for on an ordinary visit; the rest lives behind More. Delete in
      particular has no business sitting one slip away from Log print. */
   footer(m){
-    return '<button class="b g" onclick="PV.Detail.more()">'+I.dots+' More</button>'+
+    return '<button class="b g" aria-haspopup="menu" onclick="PV.Detail.more(this)">'+I.dots+' More</button>'+
       (FS.canSend ? '<button class="b" onclick="PV.Send.open(\''+m.id+'\')">'+I.print+' Send</button>' : '')+
       (FS.canShare ? '<button class="b" onclick="PV.Share.open(\''+m.id+'\')">'+I.share+' Share</button>' : '')+
       '<div class="sp"></div>'+
@@ -3514,45 +3823,35 @@ const Detail = {
 
   /* The same overflow, for one file. Named so the row can stay two buttons
      wide whatever the file turns out to be. */
-  fileMenu(fileId){
+  fileMenu(fileId, anchor){
     const f = Store.file(fileId); if(!f) return;
-    const item = (icon, label, action, cls)=>
-      '<button class="b '+(cls||'g')+'" style="width:100%;justify-content:flex-start;margin-bottom:6px" '+
-      'onclick="PV.Modal.back();'+action+'">'+icon+' '+label+'</button>';
-
-    Modal.open(f.name,
-      '<div class="mono" style="font-size:11.5px;color:var(--dim2);word-break:break-all;margin-bottom:10px">'+
-        U.esc(f.path)+'</div>'+
-      (f.kind==='image' ? item(I.img, 'Use as cover', 'PV.Detail.setCover(\''+f.id+'\')') : '')+
-      (FS.canOpenExternally ? item(I.folder, 'Show in folder', 'PV.Detail.revealFile(\''+f.id+'\')') : '')+
-      item(I.dl, 'Save a copy', 'PV.Detail.save(\''+f.id+'\')')+
-      item(I.edit, 'Rename on disk', 'PV.Detail.renameFile(\''+f.id+'\')')+
+    const it = Pop.item, quarantine = Store.settings.dupeAction !== 'delete';
+    Pop.open(anchor || document.activeElement,
+      '<div class="pth">'+U.esc(f.path)+'</div>'+
+      (f.kind==='image' ? it(I.img, 'Use as cover', 'PV.Detail.setCover(\''+f.id+'\')') : '')+
+      (FS.canOpenExternally ? it(I.folder, 'Show in folder', 'PV.Detail.revealFile(\''+f.id+'\')') : '')+
+      it(I.dl, 'Save a copy', 'PV.Detail.save(\''+f.id+'\')')+
+      it(I.edit, 'Rename on disk', 'PV.Detail.renameFile(\''+f.id+'\')')+
       '<hr>'+
-      item(I.trash, 'Delete from disk', 'PV.Detail.deleteFile(\''+f.id+'\')', 'd'),
-      '<div class="sp"></div><button class="b" onclick="PV.Modal.back()">Back</button>');
+      it(I.trash, quarantine ? 'Move to quarantine' : 'Delete permanently', 'PV.Detail.deleteFile(\''+f.id+'\')', '', 'd'));
   },
 
   /* The overflow. Each item steps back to the model first, so anything that
      opens its own dialog sits on top of the model rather than on top of this
      menu, and cancelling lands you where you started. */
-  more(){
+  more(anchor){
     const m = Store.model(Detail.cur); if(!m) return;
-    const item = (icon, label, action, hint, cls)=>
-      '<button class="b '+(cls||'g')+'" style="width:100%;justify-content:flex-start;margin-bottom:6px" '+
-      'onclick="PV.Modal.back();'+action+'">'+icon+' '+label+
-      (hint ? '<span class="z" style="margin-left:auto;color:var(--dim2)">'+hint+'</span>' : '')+'</button>';
-
-    Modal.open('More',
-      item(I.link, 'Copy path', 'PV.Detail.copyPath()') +
-      (FS.canOpenExternally ? item(I.folder, 'Open folder', 'PV.Detail.openFolder()') : '') +
-      (m.source ? '<a class="b g" style="width:100%;justify-content:flex-start;margin-bottom:6px" href="'+
-        U.attr(m.source)+'" target="_blank" rel="noopener noreferrer">'+I.ext+' Open source page</a>' : '') +
-      item(I.chart, 'What would this cost?', 'PV.Cost.open(\''+m.id+'\')') +
-      item(I.eyeOff, 'Ignore this folder', 'PV.Detail.exclude()', 'stops indexing it') +
+    const it = Pop.item, n = Store.modelFiles(m.id).length;
+    const quarantine = Store.settings.dupeAction !== 'delete';
+    Pop.open(anchor || document.activeElement,
+      it(I.link, 'Copy path', 'PV.Detail.copyPath()') +
+      (FS.canOpenExternally ? it(I.folder, 'Open folder', 'PV.Detail.openFolder()') : '') +
+      (m.source ? '<a href="'+U.attr(m.source)+'" target="_blank" rel="noopener noreferrer" onclick="PV.Pop.close()">'+I.ext+'<span>Open source page</span></a>' : '') +
+      it(I.chart, 'What would this cost?', 'PV.Cost.open(\''+m.id+'\')') +
+      it(I.eyeOff, 'Stop indexing this folder', 'PV.Detail.exclude()') +
       '<hr>' +
-      item(I.trash, 'Delete model', 'PV.Detail.deleteModel()',
-           Store.modelFiles(m.id).length + ' files', 'd'),
-      '<div class="sp"></div><button class="b" onclick="PV.Modal.back()">Back</button>');
+      it(I.trash, quarantine ? 'Move to quarantine' : 'Delete permanently', 'PV.Detail.deleteModel()',
+         n + (n === 1 ? ' file' : ' files'), 'd'));
   },
 
   edit(){
@@ -3709,7 +4008,21 @@ const Detail = {
   deleteFile(fileId){
     const f = Store.file(fileId); if(!f) return;
     const r = Store.root(f.rootId);
-    Modal.confirm('Delete this file?',
+    if(Store.settings.dupeAction !== 'delete'){
+      const qdir = Store.settings.quarantineDir || '_PrintVault_quarantine';
+      return Modal.confirm('Move this file to quarantine?',
+        'Moves <b>'+U.esc(f.name)+'</b> ('+U.bytes(f.size)+') into <b>'+U.esc(qdir)+'</b> inside the library.<div class="mono" style="margin-top:8px;'+
+        'font-size:11.5px;color:var(--dim2);word-break:break-all">'+U.esc((r&&r.name)||'')+'/'+U.esc(f.path)+'</div>'+
+        '<div style="margin-top:10px"><b>Settings, Show what is in quarantine</b> puts it back.</div>',
+        async ()=>{
+          try{
+            await FS.moveToQuarantine(f.rootId, f.path, qdir);
+            Toast.ok('Moved '+f.name+' to quarantine, reindexing');
+            await Scan.run([f.rootId]);
+          }catch(e){ Toast.err('Could not move it: '+e.message); }
+        }, 'Move to quarantine');
+    }
+    Modal.confirm('Delete this file permanently?',
       'Deletes <b>'+U.esc(f.name)+'</b> ('+U.bytes(f.size)+') from disk.<div class="mono" style="margin-top:8px;'+
       'font-size:11.5px;color:var(--dim2);word-break:break-all">'+U.esc((r&&r.name)||'')+'/'+U.esc(f.path)+'</div>'+
       '<div style="margin-top:10px">There is no recycle bin here, so this cannot be undone.</div>',
@@ -3720,7 +4033,7 @@ const Detail = {
           Toast.ok('Deleted '+f.name+', reindexing');
           await Scan.run([f.rootId]);
         }catch(e){ Toast.err('Delete failed: '+e.message); }
-      }, 'Delete', true);
+      }, 'Delete permanently', true);
   },
 
   /* Delete the whole model, every file it owns, rather than picking them off
@@ -3784,7 +4097,7 @@ const Detail = {
     }
 
     Modal.confirm(
-      quarantine ? 'Move this model out?' : 'Delete this model?',
+      quarantine ? 'Move this model to quarantine?' : 'Delete this model permanently?',
       '<b>' + U.esc(m.name) + '</b><br>' + files.length + ' file' + (files.length===1?'':'s') +
         ', ' + U.bytes(bytes) +
       '<div class="mono" style="margin-top:8px;font-size:11.5px;color:var(--dim2);word-break:break-all">' +
@@ -3792,11 +4105,11 @@ const Detail = {
       '<div class="mono" style="margin-top:8px;font-size:11.5px;color:var(--dim2);max-height:120px;overflow:auto">' +
         list + '</div>' +
       '<div style="margin-top:10px">' + (quarantine
-        ? 'Everything moves to <b>' + U.esc(qdir) + '</b> inside the library, so you can put it back by hand. ' +
-          'Change this under Settings if you would rather it deleted outright.'
+        ? 'Everything moves to <b>' + U.esc(qdir) + '</b> inside the library, a folder name kept from when this was PrintVault. ' +
+          '<b>Settings, Show what is in quarantine</b> puts it back. Change this under Settings if you would rather it deleted outright.'
         : 'There is no recycle bin here, so this cannot be undone.') + '</div>',
       run,
-      quarantine ? 'Move out' : 'Delete', true);
+      quarantine ? 'Move to quarantine' : 'Delete permanently', true);
   },
 
   /* Add a photo of the finished print. Copies it in beside the model and
@@ -3858,23 +4171,35 @@ const Detail = {
       Detail.open(m.id); UI.render();
     }catch(e){ Toast.err(e.message); }
   },
-  async regen(){
+  /* It used to delete the preview, and any cover you had picked, before
+     trying to render a new one, so a model on a disconnected share or in the
+     demo was left with nothing, and that was reported in green. Now it renders
+     on a copy and only swaps the result in when there is one. */
+  regen(){
     const m = Store.model(Detail.cur); if(!m) return;
-    Toast.show('Rendering preview...');
-    await Thumbs.del('tm'+m.id);
-    m.thumbId = null;
-    try{
-      await Scan.thumbOne(m, Store.settings.thumbSize);
+    const go = async ()=>{
+      Toast.show('Rendering preview...');
+      const tmp = Object.assign({}, m, {thumbId:null});
+      try{
+        await Scan.thumbOne(tmp, Store.settings.thumbSize);
+      }catch(e){ return Toast.err('Could not render a new preview, so the old one is kept: '+e.message); }
+      if(!tmp.thumbId) return Toast.err('Could not find anything to render in this model, so the old preview is kept.');
+      m.thumbId = tmp.thumbId; m.thumbSrc = tmp.thumbSrc; m.thumbFile = tmp.thumbFile;
       await Store.put('models', m);
       Thumbs._urls.delete(m.thumbId);
       Detail.open(m.id); UI.render();
-      Toast.ok(m.thumbId ? 'Preview updated' : 'Nothing renderable in this model');
-    }catch(e){ Toast.err('Preview failed: '+e.message); }
+      Toast.ok('Preview updated');
+    };
+    if(m.thumbSrc === 'user')
+      return Modal.confirm('Replace your cover?',
+        'You picked the cover for this model yourself. Regenerating replaces it with one rendered from the files.',
+        go, 'Replace cover');
+    go();
   }
 };
 
 /* ============================================================
-   Archive — look inside a zip that was never extracted
+   Archive: look inside a zip that was never extracted
    ============================================================ */
 const Archive = {
   _cache:new Map(),   // modelId -> [{name,size}]
@@ -4043,7 +4368,7 @@ const Archive = {
     Modal.open('Extract '+f.name+'?',
       '<p style="color:var(--dim);line-height:1.65;margin:0 0 12px">Unpacks the archive into a new folder beside it:</p>'+
       '<div class="mono" style="background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:9px 11px;'+
-        'font-size:12px;word-break:break-all;color:var(--acc)">'+U.esc((Store.root(f.rootId)||{}).name+'/'+dest)+'/</div>'+
+        'font-size:12px;word-break:break-all;color:var(--acc-tx)">'+U.esc((Store.root(f.rootId)||{}).name+'/'+dest)+'/</div>'+
       '<div class="note" style="margin-top:12px">The archive itself is left alone. Once extracted it shows up under '+
         '<b>Duplicates &rarr; Extracted archives</b>, where you can review and delete the originals in bulk.</div>'+
       '<div class="note bad">Your browser will ask for permission to write to this folder. '+
@@ -4184,7 +4509,7 @@ const Archive = {
 };
 
 /* ============================================================
-   Viewer — interactive 3D preview
+   Viewer: interactive 3D preview
    ============================================================ */
 const Viewer = {
   data:null, az:-52, el:26, zoom:1, drag:null,
@@ -4231,8 +4556,8 @@ const Viewer = {
       '<span class="hide-sm" style="color:var(--dim2);font-size:12px;align-self:center;margin-left:6px">Drag to orbit, scroll to zoom</span>'+
       '<div class="sp"></div>'+
       (FS.canSend ? '<button class="b" onclick="PV.Viewer.send()">'+I.print+' Send</button>' : '')+
-      '<button class="b" onclick="PV.Viewer.reset()">Reset view</button>'+
-      '<button class="b p" onclick="PV.Viewer.useAsCover()">Use as cover</button>', 'wide');
+      '<button class="b" id="vwReset" onclick="PV.Viewer.reset()" disabled>Reset view</button>'+
+      '<button class="b p" id="vwCover" onclick="PV.Viewer.useAsCover()" disabled>Use as cover</button>', 'wide');
     await Viewer.load();
   },
 
@@ -4271,6 +4596,19 @@ const Viewer = {
     if(wrap) wrap.innerHTML = '<div style="text-align:center;color:var(--dim)">'+
       '<div class="spin" style="margin:0 auto 10px"></div>Loading '+U.esc(item.name)+'...</div>';
     try{
+      /* The demo has no files, but it does build a mesh for every model to
+         draw its thumbnail. Show that, rather than refusing the one feature
+         most likely to make someone want the real thing. */
+      const dm = Demo.on ? Store.model(item.modelId) : null;
+      if(dm && dm.shape){
+        const pos = Demo._mesh(dm.shape);
+        Viewer.data = {pos, nrm:Demo._normals(pos), bbox:Demo._bbox(pos), tris:pos.length/9, col:null,
+          file:{id:item.fileId, modelId:item.modelId, name:item.name, size:0}};
+        Viewer.az=-52; Viewer.el=26; Viewer.zoom=1;
+        Viewer.mount();
+        Viewer.busy = false; Viewer.sync();
+        return;
+      }
       const {buf, ext, size} = await Viewer.bytesFor(item);
       const out = await Work.call({op:'mesh', buf, ext, maxTri:900000, needMesh:true}, [buf]);
       if(!out.pos || !out.pos.length) throw new Error('No mesh geometry found in this file');
@@ -4296,6 +4634,11 @@ const Viewer = {
     ['vwPrev','vwNext'].forEach(id=>{
       const b = document.getElementById(id);
       if(b) b.disabled = Viewer.busy || Viewer.list.length < 2;
+    });
+    // nothing to reset or photograph until a mesh has actually loaded
+    ['vwReset','vwCover'].forEach(id=>{
+      const b = document.getElementById(id);
+      if(b) b.disabled = Viewer.busy || !Viewer.data;
     });
   },
 
@@ -4361,7 +4704,7 @@ const Viewer = {
 };
 
 /* ============================================================
-   Prints — print history
+   Prints: print history
    ============================================================ */
 const RESULTS = [['success','Success','ok'],['partial','Partial / usable','warn'],['fail','Failed','bad']];
 const MATERIALS = ['PLA','PLA+','PETG','ABS','ASA','TPU','Nylon','PC','PVA','HIPS','PLA-CF','PETG-CF','PA-CF','Resin'];
@@ -4396,14 +4739,14 @@ const Prints = {
     const c = all.reduce((s,p)=>s+(Prints.cost(p)||0), 0);
     const printers = U.uniq(Store.prints.map(p=>p.printer).filter(Boolean));
 
-    let h = '<div class="pv-bar"><h2>Print History</h2><span class="cnt">'+all.length+' logged</span><div class="sp"></div>'+
+    let h = '<div class="pv-bar"><h2>Prints</h2><span class="cnt">'+all.length+' logged</span><div class="sp"></div>'+
       '<select class="b sm" onchange="PV.Prints.setFilter(\'printer\',this.value)"><option value="">All printers</option>'+
         printers.map(p=>'<option'+(Prints.filter.printer===p?' selected':'')+'>'+U.esc(p)+'</option>').join('')+'</select>'+
       '<select class="b sm" onchange="PV.Prints.setFilter(\'result\',this.value)"><option value="">All results</option>'+
         RESULTS.map(r=>'<option value="'+r[0]+'"'+(Prints.filter.result===r[0]?' selected':'')+'>'+r[1]+'</option>').join('')+'</select>'+
       '<button class="b sm p" onclick="PV.Prints.log()">'+I.plus+' Log print</button></div>';
 
-    h += '<div class="stats">'+
+    if(Store.prints.length) h += '<div class="stats">'+
       '<div class="stat"><div class="k">Prints</div><div class="v">'+all.length+'</div>'+
         '<div class="sub">'+(all.length?Math.round(ok/all.length*100)+'% success':'no data')+'</div></div>'+
       '<div class="stat"><div class="k">Filament used</div><div class="v">'+U.num(g/1000,2)+'<span style="font-size:13px;color:var(--dim2)"> kg</span></div>'+
@@ -4460,19 +4803,20 @@ const Prints = {
       (compact ? '' : '<td>'+(m ? '<a href="#" onclick="event.preventDefault();PV.Modal.close();PV.Detail.open(\''+p.modelId+'\')">'+U.esc(m.name)+'</a>'
                               : '<span style="color:var(--dim2)">'+U.esc(p.modelName||'(removed)')+'</span>')+'</td>')+
       '<td><span class="bdg '+r[2]+'">'+r[1].split(' ')[0]+'</span></td>'+
-      '<td style="font-size:12.5px">'+U.esc(p.printer||'—')+'</td>'+
-      '<td style="font-size:12.5px;white-space:nowrap">'+sw+U.esc(filName||'—')+'</td>'+
-      '<td class="num">'+(p.layerH?p.layerH:'—')+'</td>'+
-      '<td class="num">'+(p.grams?U.num(p.grams,0):'—')+'</td>'+
-      '<td class="num">'+(p.timeMin?U.dur(p.timeMin):'—')+'</td>'+
+      '<td class="nw" style="font-size:12.5px">'+U.esc(p.printer||'–')+'</td>'+
+      '<td style="font-size:12.5px;white-space:nowrap">'+sw+U.esc(filName||'–')+'</td>'+
+      '<td class="num">'+(p.layerH?p.layerH:'–')+'</td>'+
+      '<td class="num">'+(p.grams?U.num(p.grams,0):'–')+'</td>'+
+      '<td class="num nw">'+(p.timeMin?U.dur(p.timeMin):'–')+'</td>'+
       (compact ? '' : '<td class="num">'+U.money(Prints.cost(p))+'</td>')+
       '<td style="font-size:12px;color:var(--dim);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+U.attr(p.notes||'')+'">'+U.esc(p.notes||'')+'</td>'+
-      '<td style="white-space:nowrap"><button class="b g sm ico" onclick="PV.Prints.log(null,\''+p.id+'\')" title="Edit">'+I.edit+'</button>'+
-        '<button class="b g sm ico" onclick="PV.Prints.del(\''+p.id+'\')" title="Delete">'+I.trash+'</button></td>'+
+      '<td style="white-space:nowrap"><button class="b g sm ico" onclick="PV.Prints.log(null,\''+p.id+'\')" title="Edit" aria-label="Edit this print">'+I.edit+'</button>'+
+        '<button class="b g sm ico" onclick="PV.Prints.del(\''+p.id+'\')" title="Delete" aria-label="Delete this print">'+I.trash+'</button></td>'+
     '</tr>';
   },
 
-  log(modelId, printId){
+  log(modelId, printId, after){
+    Prints._afterSave = after || null;
     const p = printId ? Store.prints.find(x=>x.id===printId) : null;
     const m = Store.model(p ? p.modelId : modelId);
     const est = (m && m.est) || {};
@@ -4496,8 +4840,8 @@ const Prints = {
       '</div>'+
       '<div class="f"><label>Filament spool</label><select id="pFil" onchange="PV.Prints.onFil()">'+
         '<option value="">(not tracked)</option>'+
-        Store.filaments.filter(f=>!f.archived).map(f=>'<option value="'+U.attr(f.id)+'"'+((p&&p.filamentId)===f.id?' selected':'')+'>'+
-          U.esc(f.brand+' '+f.material+(f.colorName?' — '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('')+
+        Store.filaments.filter(f=>!f.archived).map(f=>'<option value="'+U.attr(f.id)+'"'+((p ? p.filamentId : Prints.guessSpool(m, est))===f.id?' selected':'')+'>'+
+          U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('')+
         '</select></div>'+
       '<div class="fr3">'+
         '<div class="f"><label>Material</label><input id="pMaterial" list="matList" value="'+U.attr(p?p.material:(est.material||''))+'">'+
@@ -4507,10 +4851,13 @@ const Prints = {
       '</div>'+
       '<div class="fr3">'+
         '<div class="f"><label>Filament used (g)</label><input type="number" step="0.1" id="pGrams" value="'+U.attr(p?p.grams:(est.grams?Math.round(est.grams*10)/10:''))+'"></div>'+
-        '<div class="f"><label>Print time (minutes)</label><input type="number" step="1" id="pTime" value="'+U.attr(p?p.timeMin:(est.timeMin?Math.round(est.timeMin):''))+'"></div>'+
+        /* Typed the way it is shown everywhere else. It used to want 377 for a
+           print the rest of the app calls 6h 17m. Plain minutes still work. */
+        '<div class="f"><label>Print time</label><input id="pTime" inputmode="text" placeholder="6h 17m" value="'+
+          U.attr((p ? p.timeMin : est.timeMin) ? U.dur(p ? p.timeMin : est.timeMin) : '')+'"></div>'+
         '<div class="f"><label>Infill %</label><input type="number" step="1" id="pInfill" value="'+U.attr(p?p.infill:(est.infill||''))+'"></div>'+
       '</div>'+
-      '<div class="f"><label>Notes</label><textarea id="pNotes" placeholder="Warped at the corners, next time raise bed temp to 65 and add a brim.">'+U.esc(p?p.notes||'':'')+'</textarea></div>'+
+      '<div class="f"><label>Notes</label><textarea id="pNotes" placeholder="For example: warped at the corners, try the bed at 65 with a brim">'+U.esc(p?p.notes||'':'')+'</textarea></div>'+
       (p ? '' : '<div class="note">Grams logged against a tracked spool are subtracted from what is left on it.</div>'),
       (p ? '<button class="b d" onclick="PV.Prints.del(\''+p.id+'\')">'+I.trash+' Delete</button>' : '')+
       '<div class="sp"></div>'+
@@ -4539,19 +4886,38 @@ const Prints = {
       layerH: Modal.num('pLayer'),
       nozzle: Modal.num('pNozzle'),
       grams: Modal.num('pGrams'),
-      timeMin: Modal.num('pTime'),
+      timeMin: U.parseDur(Modal.val('pTime')),
       infill: Modal.num('pInfill'),
       notes: Modal.val('pNotes')
     });
     // adjust spool balances
     if(old && old.filamentId){ const f = Store.filament(old.filamentId);
       if(f){ f.remainingG = (f.remainingG||0) + (old.grams||0); await Store.put('filaments', f); } }
+    let short = null;
     if(p.filamentId){ const f = Store.filament(p.filamentId);
-      if(f){ f.remainingG = Math.max(0, (f.remainingG||0) - (p.grams||0)); await Store.put('filaments', f); } }
+      if(f){
+        if((p.grams||0) > (f.remainingG||0) + 0.5) short = f;
+        f.remainingG = Math.max(0, (f.remainingG||0) - (p.grams||0)); await Store.put('filaments', f); } }
     await Store.put('prints', p);
     Modal.close();
     if(Detail.cur === modelId) Detail.open(modelId); else UI.render();
     Toast.ok(printId ? 'Print updated' : 'Print logged');
+    if(short) Toast.show('That is more than was left on '+short.brand+' '+short.material+
+      (short.colorName ? ', '+short.colorName : '')+', so it now reads 0 g. Weigh the spool and correct it under Filament if that is wrong.', '', 9000);
+    if(Prints._afterSave){ const f = Prints._afterSave; Prints._afterSave = null; f(p); }
+  },
+  /* The spool a print most likely came off: the one this model was last
+     printed with, otherwise the only active spool of the material the gcode
+     names. Grams only come off a spool someone picks, and the default used
+     to be none, so inventory drifted. */
+  guessSpool(m, est){
+    if(!m) return '';
+    const active = Store.filaments.filter(f=>!f.archived);
+    const last = U.sortBy(Store.prints.filter(x=>x.modelId===m.id && x.filamentId), x=>x.date, 'desc')[0];
+    if(last && active.some(f=>f.id===last.filamentId)) return last.filamentId;
+    const mat = ((est && est.material) || '').toLowerCase();
+    const same = mat ? active.filter(f=>(f.material||'').toLowerCase() === mat) : [];
+    return same.length === 1 ? same[0].id : '';
   },
 
   del(id){
@@ -4568,7 +4934,7 @@ const Prints = {
 };
 
 /* ============================================================
-   Filament — spool inventory
+   Filament: spool inventory
    ============================================================ */
 const Filament = {
   render(v){
@@ -4584,14 +4950,14 @@ const Filament = {
         (Filament._arch?'Hide':'Show')+' empty ('+Store.filaments.filter(f=>f.archived).length+')</button>' : '')+
       '<button class="b sm p" onclick="PV.Filament.edit()">'+I.plus+' Add spool</button></div>';
 
-    h += '<div class="stats">'+
+    if(act.length) h += '<div class="stats">'+
       '<div class="stat"><div class="k">On hand</div><div class="v">'+U.num(totalG/1000,2)+'<span style="font-size:13px;color:var(--dim2)"> kg</span></div>'+
         '<div class="sub">'+act.length+' open spools</div></div>'+
       '<div class="stat"><div class="k">Stock value</div><div class="v">'+U.money(value)+'</div><div class="sub">at purchase price</div></div>'+
       '<div class="stat"><div class="k">Running low</div><div class="v" style="color:'+(low.length?'var(--bad)':'inherit')+'">'+low.length+'</div>'+
         '<div class="sub">under 15% left</div></div>'+
       '<div class="stat"><div class="k">Materials</div><div class="v">'+byMat.size+'</div>'+
-        '<div class="sub">'+U.esc(Array.from(byMat.keys()).slice(0,3).join(', '))+'</div></div>'+
+        '<div class="sub">'+U.esc(Array.from(byMat.keys()).slice(0,3).join(', '))+(byMat.size > 3 ? ' +'+(byMat.size-3) : '')+'</div></div>'+
       '</div>';
 
     if(low.length) h += '<div class="note bad"><b>Low spools:</b> '+
@@ -4615,14 +4981,14 @@ const Filament = {
         '<td><span class="sw" style="background:'+U.attr(f.colorHex||'#888')+'"></span></td>'+
         '<td><b>'+U.esc(f.brand||'Unbranded')+'</b><br><span style="color:var(--dim2);font-size:11.5px">'+U.esc(f.material||'')+
           (f.diameter?' · '+f.diameter+'mm':'')+'</span></td>'+
-        '<td style="font-size:12.5px">'+U.esc(f.colorName||'—')+'</td>'+
+        '<td style="font-size:12.5px">'+U.esc(f.colorName||'–')+'</td>'+
         '<td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1"><i class="'+cls+'" style="width:'+pct+'%"></i></div>'+
           '<span class="mono" style="font-size:11px;color:var(--dim2)">'+pct+'%</span></div></td>'+
         '<td class="num">'+U.num(f.remainingG,0)+'</td>'+
-        '<td class="num">'+(f.costPerKg?U.money(f.costPerKg):'—')+'</td>'+
+        '<td class="num">'+(f.costPerKg?U.money(f.costPerKg):'–')+'</td>'+
         '<td class="num">'+U.money((f.remainingG||0)/1000*(f.costPerKg||0))+'</td>'+
-        '<td class="num">'+(f.tempNozzle||'—')+'</td>'+
-        '<td class="num">'+(f.tempBed||'—')+'</td>'+
+        '<td class="num">'+(f.tempNozzle||'–')+'</td>'+
+        '<td class="num">'+(f.tempBed||'–')+'</td>'+
         '<td style="white-space:nowrap"><button class="b g sm ico" onclick="PV.Filament.use(\''+f.id+'\')" title="Adjust remaining">'+I.weight+'</button>'+
           '<button class="b g sm ico" onclick="PV.Filament.edit(\''+f.id+'\')" title="Edit">'+I.edit+'</button></td>'+
       '</tr>';
@@ -4707,11 +5073,11 @@ const Filament = {
 };
 
 /* ============================================================
-   Queue — what to print next
+   Queue: what to print next
    ============================================================ */
 const PRIOS = [['hi','High'],['md','Normal'],['lo','Someday']];
 /* ============================================================
-   AutoBackup — a copy of what you typed, without being asked
+   AutoBackup: a copy of what you typed, without being asked
 
    Model files are safe on disk whatever happens. Tags, notes, ratings and
    print history live only in the local database, and that has been lost
@@ -4775,7 +5141,7 @@ const AutoBackup = {
 };
 
 /* ============================================================
-   TagBox — chips with autocomplete, for tags and collections
+   TagBox: chips with autocomplete, for tags and collections
 
    A comma separated field with a datalist looks like autocomplete but is not:
    the browser matches the whole field, so once you have typed one tag it
@@ -4874,13 +5240,13 @@ const TagBox = {
 };
 
 /* ============================================================
-   Send — hand a file to a slicer, or upload it to a printer
+   Send: hand a file to a slicer, or upload it to a printer
 
    Desktop only. A browser page cannot launch a program, and it cannot POST
    to an unencrypted box on your network either.
    ============================================================ */
 /* ============================================================
-   Cost — what a run would cost before you start it
+   Cost: what a run would cost before you start it
    ============================================================
    Print history already costs a print after the fact, filament by weight plus
    machine time. This asks the same question forwards: this model, this many
@@ -4959,7 +5325,7 @@ const Cost = {
         (note ? '<span class="z" style="color:var(--dim2)">'+note+'</span>' : '')+
       '</div>';
 
-    let h = row('Filament', U.money(fCost), U.num(gTotal,1)+' g'+(perKg?'':' — no price set'))+
+    let h = row('Filament', U.money(fCost), U.num(gTotal,1)+' g'+(perKg?'':' (no price set)'))+
             row('Machine time', U.money(mCost), U.dur(tTotal))+
             '<hr style="margin:8px 0">'+
             row('Total', '<span style="font-size:1.25rem">'+U.money(total)+'</span>',
@@ -4983,7 +5349,7 @@ const Cost = {
 };
 
 /* ============================================================
-   SliceWatch — notice the gcode when it lands
+   SliceWatch: notice the gcode when it lands
    ============================================================
    Slicing from inside the app turned out not to be worth having. OrcaSlicer's
    Windows build boots its whole interface when handed command line arguments
@@ -5042,7 +5408,7 @@ const SliceWatch = {
 };
 
 /* ============================================================
-   Quarantine — what was removed, and the way back
+   Quarantine: what was removed, and the way back
    ============================================================
    Removing a duplicate or a whole model moves files here rather than deleting
    them, and the scanner skips the folder so they never reappear as models.
@@ -5192,7 +5558,7 @@ const Quarantine = {
 };
 
 /* ============================================================
-   Share — hand files to the system share sheet (macOS)
+   Share: hand files to the system share sheet (macOS)
    ============================================================
    Asked for by someone who keeps getting "can you send me that thing you
    printed" from family with their own printers, and was digging through
@@ -5378,7 +5744,7 @@ const Send = {
 };
 
 /* ============================================================
-   Monitor — watch a print and write the log when it finishes
+   Monitor: watch a print and write the log when it finishes
 
    A print history you have to remember to fill in is a print history you
    stop filling in. Once a printer has a network address, the job it is
@@ -5648,15 +6014,14 @@ const Queue = {
   },
 
   render(v){
-    const pending = U.sortBy(Store.queue.filter(q=>q.status!=='done'),
-      q=>({hi:0,md:1,lo:2}[q.priority||'md'])*1e13 + (q.addedAt||0)/1e6, 'asc');
+    const pending = Queue.pending();
     const done = U.sortBy(Store.queue.filter(q=>q.status==='done'), q=>q.doneAt||0, 'desc').slice(0,25);
     const est = pending.reduce((s,q)=>{
       const m = Store.model(q.modelId);
       return {t: s.t + ((m&&m.est&&m.est.timeMin)||0)*Queue.left(q), g: s.g + ((m&&m.est&&m.est.grams)||0)*Queue.left(q)};
     }, {t:0,g:0});
 
-    let h = '<div class="pv-bar"><h2>Print Queue</h2><span class="cnt">'+pending.length+' waiting</span><div class="sp"></div>'+
+    let h = '<div class="pv-bar"><h2>Queue</h2><span class="cnt">'+pending.length+' waiting</span><div class="sp"></div>'+
       (done.length ? '<button class="b sm" onclick="PV.Queue.clearDone()">Clear completed</button>' : '')+
       '<button class="b sm p" onclick="PV.Queue.add()">'+I.plus+' Add to queue</button></div>';
 
@@ -5664,21 +6029,25 @@ const Queue = {
       '<div class="stat"><div class="k">Queued</div><div class="v">'+pending.reduce((s,q)=>s+Queue.left(q),0)+'</div><div class="sub">items across '+pending.length+' entries</div></div>'+
       '<div class="stat"><div class="k">Est. machine time</div><div class="v">'+U.num(est.t/60,0)+'<span style="font-size:13px;color:var(--dim2)"> h</span></div><div class="sub">'+U.dur(est.t)+'</div></div>'+
       '<div class="stat"><div class="k">Est. filament</div><div class="v">'+U.num(est.g/1000,2)+'<span style="font-size:13px;color:var(--dim2)"> kg</span></div><div class="sub">'+U.num(est.g,0)+' g</div></div>'+
-      '</div>';
+      '</div>' + Queue.shortfall(pending);
 
     if(!pending.length && !done.length){
       h += '<div class="pv-empty">'+I.queue+'<h3>Queue is empty</h3>'+
-        '<p>Line up what you want to print next. Estimates come from the sliced gcode in each model folder, so you can see whether you have the filament for the whole batch.</p>'+
+        '<p>Line up what you want to print next. Estimates come from the sliced gcode in each model folder, and each spool you pick shows whether it has enough left for the whole batch.</p>'+
         '<button class="b p" onclick="PV.Queue.add()">'+I.plus+' Add something</button></div>';
       v.innerHTML = h; return;
     }
 
-    h += pending.map(q=>{
+    h += pending.map((q,i)=>{
       const m = Store.model(q.modelId);
       const e = (m && m.est) || {};
       const fil = q.filamentId ? Store.filament(q.filamentId) : null;
+      const pr = PRIOS.find(x=>x[0]===(q.priority||'md')) || PRIOS[1];
+      const same = pending.filter(x=>(x.priority||'md')===(q.priority||'md'));
+      const at = same.indexOf(q);
       return '<div class="qcard">'+
-        '<div class="pri '+(q.priority||'md')+'"></div>'+
+        // the priority in words, not only as a coloured stripe
+        '<span class="pl '+(q.priority||'md')+'">'+U.esc(pr[1].split(' ')[0])+'</span>'+
         '<div class="th">'+(m && m.thumbId ? '<img data-thumb="'+U.attr(m.thumbId)+'">' : I.cube)+'</div>'+
         // The badge and the estimates count what is left to print, not what
         // the run started as, so a batch half way through reads honestly.
@@ -5690,7 +6059,7 @@ const Queue = {
             .filter(Boolean).map(U.esc).join(' · ')+
           (q.notes?' · '+U.esc(q.notes):'')+'</small></div>'+
         (q.status==='printing' ? '<span class="bdg acc">printing</span>' : '')+
-        (m ? '<button class="b g sm ico" onclick="PV.Detail.open(\''+q.modelId+'\')" title="Open model">'+I.eye+'</button>' : '')+
+        (m ? '<button class="b g sm ico" onclick="PV.Detail.open(\''+q.modelId+'\')" title="Open model" aria-label="Open '+U.attr(m.name)+'">'+I.eye+'</button>' : '')+
         /* Start sends where sending is possible. Where it is not, the button
            says what it really does instead of promising a print. */
         (q.status==='printing'
@@ -5701,9 +6070,15 @@ const Queue = {
                 'title="Send this to a printer or open it in a slicer">'+I.print+' Start</button>'
               : '<button class="b sm" onclick="PV.Queue.status(\''+q.id+'\',\'printing\')" '+
                 'title="Sending needs the desktop app. This just notes that you have started it.">Mark printing</button>'))+
-        '<button class="b sm p" onclick="PV.Queue.done(\''+q.id+'\')">'+I.check+' Done</button>'+
-        '<button class="b g sm ico" onclick="PV.Queue.add(null,\''+q.id+'\')" title="Edit">'+I.edit+'</button>'+
-        '<button class="b g sm ico" onclick="PV.Queue.del(\''+q.id+'\')" title="Remove">'+I.x+'</button>'+
+        /* Done is the main action only on the row that is printing. Five
+           equal orange buttons down the page said nothing about which. */
+        '<button class="b sm'+(q.status==='printing'?' p':'')+'" onclick="PV.Queue.done(\''+q.id+'\')">'+I.check+' Done</button>'+
+        (same.length > 1
+          ? '<button class="b g sm ico" onclick="PV.Queue.move(\''+q.id+'\',-1)" title="Move up" aria-label="Move up"'+(at===0?' disabled':'')+'>'+I.arrUp+'</button>'+
+            '<button class="b g sm ico" onclick="PV.Queue.move(\''+q.id+'\',1)" title="Move down" aria-label="Move down"'+(at===same.length-1?' disabled':'')+'>'+I.arrDown+'</button>'
+          : '')+
+        '<button class="b g sm ico" onclick="PV.Queue.add(null,\''+q.id+'\')" title="Edit" aria-label="Edit">'+I.edit+'</button>'+
+        '<button class="b g sm ico" onclick="PV.Queue.del(\''+q.id+'\')" title="Remove" aria-label="Remove from queue">'+I.x+'</button>'+
       '</div>';
     }).join('');
 
@@ -5714,7 +6089,7 @@ const Queue = {
         return '<div class="qcard" style="opacity:.55"><div class="pri"></div>'+
           '<div class="th">'+(m && m.thumbId ? '<img data-thumb="'+U.attr(m.thumbId)+'">' : I.cube)+'</div>'+
           '<div class="nm"><b>'+U.esc(m?m.name:(q.name||''))+'</b><small>Completed '+U.ago(q.doneAt)+'</small></div>'+
-          '<button class="b g sm ico" onclick="PV.Queue.del(\''+q.id+'\')">'+I.x+'</button></div>';
+          '<button class="b g sm ico" onclick="PV.Queue.del(\''+q.id+'\')" title="Remove" aria-label="Remove">'+I.x+'</button></div>';
       }).join('');
     }
     v.innerHTML = h;
@@ -5740,7 +6115,7 @@ const Queue = {
       '</div>'+
       '<div class="f"><label>Filament</label><select id="qFil"><option value="">(decide later)</option>'+
         Store.filaments.filter(f=>!f.archived).map(f=>'<option value="'+U.attr(f.id)+'"'+((q&&q.filamentId)===f.id?' selected':'')+'>'+
-          U.esc(f.brand+' '+f.material+(f.colorName?' — '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('')+
+          U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('')+
         '</select></div>'+
       '<div class="f"><label>Notes</label><input id="qNotes" value="'+U.attr(q?q.notes:'')+'" placeholder="Scale to 120%, print in vase mode"></div>',
       '<div class="sp"></div><button class="b" onclick="PV.Modal.back()">Cancel</button>'+
@@ -5772,16 +6147,64 @@ const Queue = {
     await Store.put('queue', q);
   },
 
+  /* Pending rows: by priority, then the order you put them in. Move up and
+     down set that order; rows never moved keep the order they were added. */
+  pending(){
+    return Store.queue.filter(q=>q.status!=='done').sort((a,b)=>
+      ({hi:0,md:1,lo:2}[a.priority||'md']) - ({hi:0,md:1,lo:2}[b.priority||'md']) ||
+      (a.order!=null ? a.order : a.addedAt||0) - (b.order!=null ? b.order : b.addedAt||0));
+  },
+  async move(id, d){
+    const list = Queue.pending(), q = list.find(x=>x.id===id); if(!q) return;
+    const same = list.filter(x=>(x.priority||'md')===(q.priority||'md'));
+    const i = same.indexOf(q), j = i + d;
+    if(j < 0 || j >= same.length) return;
+    same.forEach((x,k)=>{ x.order = k; });
+    same[i].order = j; same[j].order = i;
+    await DB.putMany('queue', same);
+    UI.render();
+    const b = document.querySelector('.qcard [onclick*="'+id+'"][onclick*="move"]'); if(b) b.focus();
+  },
+  /* What the queued rows need from each spool you picked for them, against
+     what that spool has left. The empty queue promised this and nothing did it. */
+  shortfall(pending){
+    const need = new Map();
+    pending.forEach(q=>{
+      const m = Store.model(q.modelId), g = (m && m.est && m.est.grams) || 0;
+      if(q.filamentId && g) need.set(q.filamentId, (need.get(q.filamentId)||0) + g*Queue.left(q));
+    });
+    if(!need.size) return '';
+    return '<div class="q-short">'+[...need.entries()].map(([fid, g])=>{
+      const f = Store.filament(fid); if(!f) return '';
+      const short = g > (f.remainingG||0);
+      return '<b>'+U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:''))+'</b>: '+U.num(g,0)+' g queued, '+
+        '<span'+(short?' class="bad"':'')+'>'+U.num(f.remainingG||0,0)+' g left'+(short?', not enough':'')+'</span>';
+    }).filter(Boolean).join('<br>')+'</div>';
+  },
+  /* Done on a row for several copies asks how many came off, rather than
+     closing the lot after one. And a row is only closed once its print is
+     actually logged: cancelling the log used to leave it marked done anyway. */
   done(id){
     const q = Store.queue.find(x=>x.id===id); if(!q) return;
+    const left = Queue.left(q);
+    const logThen = (after)=>{
+      Prints.log(q.modelId, null, after);
+      setTimeout(()=>{ const f=document.getElementById('pFil'); if(f && q.filamentId) f.value=q.filamentId;
+        const p=document.getElementById('pPrinter'); if(p && q.printer) p.value=q.printer; }, 60);
+    };
+    const one = async ()=>{ q.doneQty = (q.doneQty||0) + 1; if(Queue.left(q) <= 0) return Queue.close(q); await Store.put('queue', q); };
+    if(left > 1){
+      Modal.open('How many came off?',
+        '<p style="margin:0;line-height:1.65;color:var(--dim)">This row is for '+left+' more. Log the one that just finished, or close the whole row.</p>',
+        '<button class="b" onclick="PV.Modal.back()">Cancel</button><div class="sp"></div>'+
+        '<button class="b" id="qAll">All '+left+' done</button>'+
+        '<button class="b p" id="qOne">One printed, log it</button>');
+      document.getElementById('qOne').onclick = ()=>{ Modal.close(); logThen(async ()=>{ await one(); UI.render(); }); };
+      document.getElementById('qAll').onclick = async ()=>{ await Queue.close(q); Modal.close(); UI.render(); };
+      return;
+    }
     Modal.confirm('Mark as printed?', 'Do you want to log this as a print at the same time? That records the filament, settings, and how it turned out.',
-      async ()=>{
-        await Queue.close(q);
-        UI.render();
-        Prints.log(q.modelId);
-        setTimeout(()=>{ const f=document.getElementById('pFil'); if(f && q.filamentId) f.value=q.filamentId;
-          const p=document.getElementById('pPrinter'); if(p && q.printer) p.value=q.printer; }, 60);
-      }, 'Yes, log the print');
+      ()=>logThen(async ()=>{ await Queue.close(q); UI.render(); }), 'Yes, log the print');
     const foot = document.querySelector('#modal .pv-mf');
     if(foot){
       const b = document.createElement('button');
@@ -5790,7 +6213,13 @@ const Queue = {
       foot.insertBefore(b, foot.firstChild);
     }
   },
-  async del(id){ await Store.remove('queue', id); UI.render(); },
+  async del(id){
+    const q = Store.queue.find(x=>x.id===id); if(!q) return;
+    await Store.remove('queue', id); UI.render();
+    Toast.undo('Removed '+((Store.model(q.modelId)||{}).name || q.name || 'it')+' from the queue', async ()=>{
+      await Store.put('queue', q); UI.render();
+    });
+  },
   clearDone(){
     Modal.confirm('Clear completed?', 'Removes finished queue entries. Print logs are not affected.', async ()=>{
       const ids = Store.queue.filter(q=>q.status==='done').map(q=>q.id);
@@ -5802,10 +6231,10 @@ const Queue = {
 };
 
 /* ============================================================
-   Dupes — duplicate + cleanup finder
+   Dupes: duplicate + cleanup finder
    ============================================================ */
 /* ============================================================
-   AutoTag — turn the folder tree into tags
+   AutoTag: turn the folder tree into tags
 
    A library that has been organised by hand already carries the information:
    Figurines/Breaking Bad/Heisenberg says more than any tag anyone would sit
@@ -5994,17 +6423,40 @@ const Dupes = {
     s += f.path.length * 0.05;
     return s;
   },
-  /* Order a group so the file to keep is first */
-  ranked(files){
-    return files.slice().sort((a,b)=>
+  /* Order a group so the file to keep is first. A copy you chose with Keep
+     this one wins over the guess. */
+  pick:{},
+  ranked(files, key){
+    const r = files.slice().sort((a,b)=>
       Dupes.keepScore(a) - Dupes.keepScore(b) || (a.mtime||0) - (b.mtime||0) || a.path.localeCompare(b.path));
+    const want = key && Dupes.pick[key];
+    const i = want ? r.findIndex(f=>f.id===want) : -1;
+    if(i > 0) r.unshift(r.splice(i, 1)[0]);
+    return r;
+  },
+  /* Why the first one is the keeper, in a few words. */
+  why(files, key){
+    if(key && Dupes.pick[key] === files[0].id) return 'your pick';
+    const prefer = String(Store.settings.keepPrefer||'').trim().toLowerCase();
+    if(prefer && files[0].path.toLowerCase().indexOf(prefer) === 0) return 'in your preferred folder';
+    if(files.slice(1).some(f=>Dupes.keepScore(f) >= 1000)) return 'the others look like copies';
+    return 'shortest path';
+  },
+  keepThis(key, id){
+    const g = [...Dupes.groups(), ...Dupes.nameGroups()].find(x=>x.key===key); if(!g) return;
+    const before = Dupes.ranked(g.files, key)[0];
+    const extrasWereOn = Dupes.ranked(g.files, key).slice(1).every(f=>Dupes.sel.has(f.id));
+    Dupes.pick[key] = id;
+    Dupes.sel.delete(id);
+    if(extrasWereOn && before && before.id !== id) Dupes.sel.add(before.id);
+    UI.render();
   },
   selectedFiles(){
     return Array.from(Dupes.sel).map(id=>Store.file(id)).filter(Boolean);
   },
   selectAllExtras(groups){
     Dupes.sel.clear();
-    groups.forEach(g=>Dupes.ranked(g.files).slice(1).forEach(f=>Dupes.sel.add(f.id)));
+    groups.forEach(g=>Dupes.ranked(g.files, g.key).slice(1).forEach(f=>Dupes.sel.add(f.id)));
     UI.render();
   },
   clearSel(){ Dupes.sel.clear(); UI.render(); },
@@ -6197,7 +6649,7 @@ const Dupes = {
     const selN = Dupes.sel.size;
     const selBytes = Dupes.selectedFiles().reduce((s,f)=>s+(f.size||0), 0);
     const quarantine = Store.settings.dupeAction !== 'delete';
-    let h = '<div class="pv-bar"><h2>Duplicates &amp; Cleanup</h2><div class="sp"></div>'+
+    let h = '<div class="pv-bar"><h2>Duplicates and cleanup</h2><div class="sp"></div>'+
       (selN ? '<span class="cnt">'+selN+' selected · '+U.bytes(selBytes)+'</span>'+
               '<button class="b sm" onclick="PV.Dupes.clearSel()">Clear</button>'+
               '<button class="b sm '+(quarantine?'p':'d')+'" onclick="PV.Dupes.reviewSelected()">'+
@@ -6206,7 +6658,7 @@ const Dupes = {
                ? '<button class="b sm p" onclick="PV.Dupes.selectAll()">'+I.check+' Select all extras</button>' : ''))+
       '<button class="b sm" onclick="PV.Dupes.hash()">'+I.refresh+' Hash files</button></div>';
 
-    h += '<div class="stats">'+
+    if(Store.files.length) h += '<div class="stats">'+
       '<div class="stat"><div class="k">Exact duplicates</div><div class="v">'+exact.length+'</div><div class="sub">groups by SHA-256</div></div>'+
       '<div class="stat"><div class="k">Reclaimable</div><div class="v" style="color:'+(waste?'var(--acc)':'inherit')+'">'+U.bytes(waste)+'</div><div class="sub">redundant copies</div></div>'+
       '<div class="stat"><div class="k">Same name + size</div><div class="v">'+similar.length+'</div><div class="sub">unverified, hash to confirm</div></div>'+
@@ -6226,8 +6678,11 @@ const Dupes = {
       } else if(!exact.length){
         h += '<div class="pv-empty">'+I.check+'<h3>No exact duplicates</h3><p>'+hashed.toLocaleString()+' files hashed, all unique.</p></div>';
       } else {
-        h += '<div class="note">Files below are byte-identical. The first in each group is marked to keep. '+
-             '<b>Deleting removes the file from disk permanently</b>, so check the paths first.</div>';
+        h += '<div class="note">Files below are byte-identical. The first in each group is marked to keep, '+
+             'and <b>Keep this one</b> on any other row changes that. '+
+             (Store.settings.dupeAction !== 'delete'
+               ? 'The others move to <b>'+U.esc(Store.settings.quarantineDir || '_PrintVault_quarantine')+'</b>, and <b>Settings, Show what is in quarantine</b> puts them back.</div>'
+               : '<b>Deleting removes the file from disk permanently</b>, so check the paths first.</div>');
         h += exact.slice(0, 200).map(g=>Dupes.group(g, 'sha')).join('');
         if(exact.length > 200) h += '<div style="color:var(--dim2);font-size:12.5px;padding:8px">Showing the 200 largest groups of '+exact.length+'.</div>';
       }
@@ -6268,7 +6723,7 @@ const Dupes = {
       else {
         h += '<div class="note">Each archive below has a sibling folder with the same name, so it was probably already extracted. Deleting the archive is usually safe, but Printery cannot look inside rar or 7z files to verify.</div>';
         h += '<div class="dupe"><div class="dupe-h"><b>'+arch.length+' archives</b><span class="hash">'+U.bytes(archWaste)+' total</span><div class="sp"></div>'+
-          '<button class="b sm d" onclick="PV.Dupes.delMany('+JSON.stringify(arch.map(f=>f.id)).replace(/"/g,'&quot;')+')">'+I.trash+' Delete all</button></div>'+
+          '<button class="b sm d" onclick="PV.Dupes.delMany('+JSON.stringify(arch.map(f=>f.id)).replace(/"/g,'&quot;')+')">'+I.trash+(Store.settings.dupeAction!=='delete'?' Quarantine all':' Delete all')+'</button></div>'+
           arch.slice(0,300).map(f=>
             '<div class="dupe-f"><span class="ext">'+U.esc(f.ext)+'</span>'+
             '<span class="p" title="'+U.attr(f.path)+'">'+U.esc((Store.root(f.rootId)||{}).name+'/'+f.path)+'</span>'+
@@ -6281,23 +6736,25 @@ const Dupes = {
   },
 
   group(g, kind){
-    const files = Dupes.ranked(g.files);
+    const files = Dupes.ranked(g.files, g.key);
     const extras = files.slice(1);
     const allOn = extras.length && extras.every(f=>Dupes.sel.has(f.id));
     return '<div class="dupe"><div class="dupe-h">'+
       '<label class="chk" style="margin:0" title="Select the extra copies in this group">'+
-        '<input type="checkbox"'+(allOn?' checked':'')+' onchange="PV.Dupes.toggleGroup('+
+        '<input type="checkbox" aria-label="Select the '+extras.length+' extra '+(extras.length===1?'copy':'copies')+' of '+U.attr(files[0].name)+'"'+(allOn?' checked':'')+' onchange="PV.Dupes.toggleGroup('+
           JSON.stringify(g.key).replace(/"/g,'&quot;')+')"></label>'+
       '<b>'+files.length+' copies</b><span class="hash">'+U.bytes(g.size)+' each'+
       (kind==='sha' ? ' · '+U.esc(g.key.slice(0,16)) : '')+'</span>'+
-      '<div class="sp"></div><span style="color:var(--acc);font-size:12px">'+U.bytes(g.waste)+' reclaimable</span>'+
+      '<div class="sp"></div><span style="color:var(--acc-tx);font-size:12px">'+U.bytes(g.waste)+' reclaimable</span>'+
       '</div>'+
       files.map((f,i)=>'<div class="dupe-f'+(i===0?' keep':'')+'">'+
-        (i===0 ? '<span class="bdg ok">keep</span>'
-               : '<label class="chk" style="margin:0"><input type="checkbox"'+(Dupes.sel.has(f.id)?' checked':'')+
+        (i===0 ? '<span class="bdg ok">Keep</span>'
+               : '<label class="chk" style="margin:0"><input type="checkbox" aria-label="Remove '+U.attr((Store.root(f.rootId)||{}).name+'/'+f.path)+'"'+(Dupes.sel.has(f.id)?' checked':'')+
                  ' onchange="PV.Dupes.toggle(\''+f.id+'\')"></label>')+
         '<span class="p" title="'+U.attr(f.path)+'">'+U.esc((Store.root(f.rootId)||{}).name+'/'+f.path)+'</span>'+
-        '<span class="mono" style="color:var(--dim2);font-size:11px">'+U.date(f.mtime)+'</span>'+
+        (i===0 ? '<span class="why">'+U.esc(Dupes.why(files, g.key))+'</span>'
+               : '<button class="b g sm" onclick="PV.Dupes.keepThis('+JSON.stringify(g.key).replace(/"/g,'&quot;')+',\''+f.id+'\')">Keep this one</button>')+
+        '<span class="mono" style="color:var(--dim2);font-size:11.5px">'+U.date(f.mtime)+'</span>'+
         (f.modelId && Store.model(f.modelId) ? '<button class="b g sm ico" onclick="PV.Detail.open(\''+f.modelId+'\')" title="Open model">'+I.eye+'</button>' : '')+
       '</div>').join('')+'</div>';
   },
@@ -6355,6 +6812,23 @@ const Dupes = {
     const files = ids.map(i=>Store.file(i)).filter(Boolean);
     if(!files.length) return;
     const total = files.reduce((s,f)=>s+(f.size||0), 0);
+    /* Archive cleanup went straight to a permanent delete whatever the
+       setting said, which undercut the whole point of quarantine. */
+    if(Store.settings.dupeAction !== 'delete'){
+      const qdir = Store.settings.quarantineDir || '_PrintVault_quarantine';
+      Modal.open('Move '+files.length+' file'+(files.length===1?'':'s')+' to quarantine?',
+        '<div class="note">They move into <b>'+U.esc(qdir)+'</b> inside the library, keeping their paths. '+
+        '<b>Settings, Show what is in quarantine</b> puts them back.</div>'+
+        '<div style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg3)">'+
+        files.slice(0,200).map(f=>'<div class="mono" style="font-size:11.5px;padding:3px 0;word-break:break-all;color:var(--dim)">'+
+          U.esc((Store.root(f.rootId)||{}).name+'/'+f.path)+'</div>').join('')+
+        (files.length>200 ? '<div style="color:var(--dim2);font-size:12px;padding-top:6px">...and '+(files.length-200)+' more</div>' : '')+
+        '</div><p style="color:var(--dim);font-size:13px;margin:12px 0 0">Frees about <b>'+U.bytes(total)+'</b> once you empty the quarantine.</p>',
+        '<button class="b" onclick="PV.Modal.back()">Cancel</button>'+
+        '<button class="b p" id="dYes">'+I.folder+' Move to quarantine</button>');
+      document.getElementById('dYes').onclick = ()=>Dupes._run(files, true);
+      return;
+    }
     Modal.open('Delete '+files.length+' file'+(files.length===1?'':'s')+'?',
       '<div class="note bad"><b>This permanently deletes files from your disk.</b> They do not go to the Recycle Bin and cannot be undone from here.</div>'+
       '<div style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg3)">'+
@@ -6430,10 +6904,10 @@ const Stats = {
     const cost = P.reduce((s,p)=>s+(Prints.cost(p)||0), 0);
     const ok = P.filter(p=>p.result==='success').length;
 
-    let h = '<div class="pv-bar"><h2>Statistics</h2><div class="sp"></div>'+
+    let h = '<div class="pv-bar"><h2>Stats</h2><div class="sp"></div>'+
       '<button class="b sm" onclick="PV.Settings.exportCSV()">'+I.dl+' Export prints CSV</button></div>';
 
-    h += '<div class="stats">'+
+    if(M.length) h += '<div class="stats">'+
       '<div class="stat"><div class="k">Models</div><div class="v">'+M.length.toLocaleString()+'</div>'+
         '<div class="sub">'+printed.size+' printed ('+(M.length?Math.round(printed.size/M.length*100):0)+'%)</div></div>'+
       '<div class="stat"><div class="k">Files indexed</div><div class="v">'+Store.files.length.toLocaleString()+'</div>'+
@@ -6526,9 +7000,12 @@ const Stats = {
     const tags = Store.allTags().slice(0,14);
     h += '<div class="panel"><h3>'+I.tag+' Top tags</h3>'+
       (tags.length ? '<div class="pv-tags">'+tags.map(([t,n])=>
-        '<span class="tg a" style="cursor:pointer;padding:5px 9px" onclick="PV.UI.go(\'library\');PV.Library.filter(\'tag\','+JSON.stringify(t).replace(/"/g,'&quot;')+')">'+
-        U.esc(t)+' <b>'+n+'</b></span>').join('')+'</div>'
-       : '<div style="color:var(--dim2);font-size:12.5px">Nothing tagged yet. Select models in the library with '+(U.isMac() ? '⌘' : 'Ctrl')+'+click to tag in bulk.</div>')+'</div>';
+        '<button type="button" class="tg" style="cursor:pointer;padding:5px 9px;border:0" onclick="PV.UI.go(\'library\');PV.Library.filter(\'tag\','+JSON.stringify(t).replace(/"/g,'&quot;')+')">'+
+        U.esc(t)+' <b>'+n+'</b></button>').join('')+'</div>'
+       : '<div style="color:var(--dim2);font-size:12.5px">Nothing tagged yet. '+
+         (window.matchMedia('(pointer:coarse)').matches
+           ? 'Open a model and use Edit to add tags.'
+           : 'Pick several models in the library with '+(U.isMac() ? '⌘' : 'Ctrl')+'-click or Space, then Edit selected, to tag them together.')+'</div>')+'</div>';
 
     h += '<div class="panel"><h3>'+I.folder+' Storage by folder</h3><table class="t"><tbody>'+
       U.sortBy(Store.roots, r=>r.bytes||0, 'desc').map(r=>
@@ -6552,9 +7029,9 @@ const Settings = {
     else h += '<table class="t"><thead><tr><th>Folder</th><th class="num">Models</th><th class="num">Files</th><th class="num">Size</th><th>Last scan</th><th></th></tr></thead><tbody>'+
       Store.roots.map(r=>'<tr><td><b>'+U.esc(r.name)+'</b></td><td class="num">'+(r.models||0)+'</td><td class="num">'+(r.files||0)+'</td>'+
         '<td class="num">'+U.bytes(r.bytes)+'</td><td style="font-size:12.5px;color:var(--dim)">'+U.ago(r.lastScan)+'</td>'+
-        '<td style="white-space:nowrap"><button class="b g sm ico" onclick="PV.Scan.run([\''+r.id+'\'])" title="Rescan">'+I.refresh+'</button>'+
-        '<button class="b g sm ico" onclick="PV.Library.renameRoot(\''+r.id+'\')" title="Rename">'+I.edit+'</button>'+
-        '<button class="b g sm ico" onclick="PV.Library.removeRoot(\''+r.id+'\')" title="Remove">'+I.trash+'</button></td></tr>').join('')+
+        '<td style="white-space:nowrap">'+(Demo.on ? '' : '<button class="b g sm ico" onclick="PV.Scan.run([\''+r.id+'\'])" title="Rescan" aria-label="Rescan '+U.attr(r.name)+'">'+I.refresh+'</button>')+
+        '<button class="b g sm ico" onclick="PV.Library.renameRoot(\''+r.id+'\')" title="Rename" aria-label="Rename '+U.attr(r.name)+'">'+I.edit+'</button>'+
+        '<button class="b g sm ico" onclick="PV.Library.removeRoot(\''+r.id+'\')" title="Stop indexing" aria-label="Stop indexing '+U.attr(r.name)+'">'+I.eyeOff+'</button></td></tr>').join('')+
       '</tbody></table>';
 
     // indexed rather than passed inline, so a path with a quote in it cannot
@@ -6571,7 +7048,8 @@ const Settings = {
         '</div>';
     }
 
-    h += '<div style="display:flex;gap:8px;margin-top:12px"><button class="b p" onclick="PV.Scan.addRoot()">'+I.plus+' Add folder</button>'+
+    h += Demo.on ? '<div class="hint" style="margin-top:12px">The demo library is invented, so there is no folder here to add or rescan.</div></div>' :
+      '<div style="display:flex;gap:8px;margin-top:12px"><button class="b p" onclick="PV.Scan.addRoot()">'+I.plus+' Add folder</button>'+
       (Store.roots.length?'<button class="b" onclick="PV.Scan.run()">'+I.refresh+' Rescan all</button>':'')+
       (Store.models.length?'<button class="b" onclick="PV.Settings.regenAll()">'+I.img+' Rebuild missing previews</button>':'')+'</div></div>';
 
@@ -6589,8 +7067,6 @@ const Settings = {
         '<div class="f"><label>Preview size (px)</label><select id="sSize" onchange="PV.Settings.set(\'thumbSize\',+this.value)">'+
           [240,320,420,560].map(n=>'<option value="'+n+'"'+(s.thumbSize===n?' selected':'')+'>'+n+' px</option>').join('')+'</select>'+
           '<div class="hint">Larger previews look better on detail pages but use more storage.</div></div>'+
-        '<div class="f"><label>Default printer</label><input id="sPrinter" value="'+U.attr(s.defaultPrinter)+'" '+
-          'onchange="PV.Settings.set(\'defaultPrinter\',this.value)" placeholder="Prusa MK4"></div>'+
       '</div>'+
       '<div class="f"><label>Skip folders named (comma separated)</label>'+
         '<input id="sSkip" value="'+U.attr(s.skipDirs)+'" onchange="PV.Settings.set(\'skipDirs\',this.value)">'+
@@ -6603,15 +7079,15 @@ const Settings = {
           '<option value="quarantine"'+(s.dupeAction!=='delete'?' selected':'')+'>Move to a quarantine folder (reversible)</option>'+
           '<option value="delete"'+(s.dupeAction==='delete'?' selected':'')+'>Delete permanently (no undo)</option>'+
         '</select>'+
-        '<div class="hint">Applies to duplicate cleanup and to deleting a whole model. '+
-        'Deleting bypasses the Recycle Bin, so there is no way back. Quarantine moves files instead, '+
-        'keeping their original path inside the folder below. Deleting a single file from the model '+
-        'view is always permanent.</div></div>'+
+        '<div class="hint">Applies to everything that removes files: duplicate and archive cleanup, '+
+        'a whole model, and a single file. Deleting bypasses the Recycle Bin, so there is no way back. '+
+        'Quarantine moves files instead, keeping their original path inside the folder below.</div></div>'+
       '<div class="fr">'+
         '<div class="f"><label>Quarantine folder name</label><input id="sQDir" value="'+U.attr(s.quarantineDir)+'" '+
           'onchange="PV.Settings.set(\'quarantineDir\',this.value.trim()||\'_PrintVault_quarantine\')">'+
           '<div class="hint">Created inside each indexed folder. Always skipped by scans, '+
-          'which is why it needs its own window to look inside.</div>'+
+          'which is why it needs its own window to look inside. The default still says PrintVault, '+
+          'the old name, so libraries from before the rename keep finding theirs.</div>'+
           '<button class="b sm" style="margin-top:8px" onclick="PV.Quarantine.open()">'+I.copy+' Show what is in quarantine</button></div>'+
         '<div class="f"><label>Prefer to keep files under</label><input id="sPrefer" value="'+U.attr(s.keepPrefer)+'" '+
           'onchange="PV.Settings.set(\'keepPrefer\',this.value.trim())" placeholder="Figurines/">'+
@@ -6619,11 +7095,6 @@ const Settings = {
           'Names like <code>- Copy</code> and <code>(1)</code> are always dropped first.</div></div>'+
       '</div></div>';
 
-    h += '<div class="panel"><h3>'+I.gear+' More scanning options</h3>'+
-      '<div class="f" style="max-width:260px"><label>Electricity cost per hour</label>'+
-        '<input type="number" step="0.01" id="sPower" value="'+U.attr(s.costPerHour)+'" onchange="PV.Settings.set(\'costPerHour\',+this.value)">'+
-        '<div class="hint">Used for print cost estimates. A 150W printer at $0.20/kWh is about $0.03/h.</div></div>'+
-      '</div>';
 
     if(FS.canSend){
       h += '<div class="panel"><h3>'+I.ext+' Slicer</h3>'+
@@ -6661,22 +7132,20 @@ const Settings = {
        A _blank anchor reaches the system browser because tauri-plugin-opener
        intercepts those clicks by default; the credits links at the bottom of
        this page already rely on it. */
-    h += '<div class="panel"><h3>'+I.cube+' Headfit</h3>'+
-      '<p style="color:var(--dim);font-size:12.5px;line-height:1.65;margin:0 0 12px">'+
-      'A companion tool for anything worn on the head. Build a head from tape measurements, '+
-      'load a helmet or a mask onto it, and find the tight spots before committing to a print '+
-      'that runs for hours and sometimes days. Clearance painted onto your own head, a section '+
-      'cut through the narrowest point, swept gaskets for a mask seal, and printable sizing '+
-      'rings so you can measure yourself properly in the first place.</p>'+
-      '<a class="b g" href="https://printery.magikh0e.com/headfit.html" target="_blank" rel="noopener noreferrer">'+
-        I.ext+' Open Headfit</a>'+
-      '<div class="hint" style="margin-top:10px">Opens in your browser. Nothing you load there leaves it.</div></div>';
 
     h += '<div class="panel"><h3>'+I.print+' Printers</h3>'+
+      '<div class="fr">'+
+        '<div class="f"><label>Default printer</label><input id="sPrinter" value="'+U.attr(s.defaultPrinter)+'" '+
+          'onchange="PV.Settings.set(\'defaultPrinter\',this.value)" placeholder="Prusa MK4">'+
+          '<div class="hint">Filled in when you log a print or queue one.</div></div>'+
+        '<div class="f"><label>Electricity cost per hour</label>'+
+          '<input type="number" step="0.01" id="sPower" value="'+U.attr(s.costPerHour)+'" onchange="PV.Settings.set(\'costPerHour\',+this.value)">'+
+          '<div class="hint">Used for print cost estimates. A 150W printer at $0.20/kWh is about $0.03/h.</div></div>'+
+      '</div>'+
       (Store.printers.length ? '<table class="t"><thead><tr><th>Name</th><th>Model</th><th>Address</th><th class="num">Nozzle</th><th></th></tr></thead><tbody>'+
-        Store.printers.map(p=>'<tr><td><b>'+U.esc(p.name)+'</b></td><td>'+U.esc(p.model||'—')+'</td>'+
-          '<td class="mono" style="font-size:12px">'+(p.addr?U.esc(p.addr):'<span style="color:var(--dim2)">—</span>')+'</td>'+
-          '<td class="num">'+(p.nozzle||'—')+'</td>'+
+        Store.printers.map(p=>'<tr><td><b>'+U.esc(p.name)+'</b></td><td>'+U.esc(p.model||'–')+'</td>'+
+          '<td class="mono" style="font-size:12px">'+(p.addr?U.esc(p.addr):'<span style="color:var(--dim2)">–</span>')+'</td>'+
+          '<td class="num">'+(p.nozzle||'–')+'</td>'+
           '<td style="white-space:nowrap"><button class="b g sm ico" onclick="PV.Settings.printer(\''+p.id+'\')">'+I.edit+'</button>'+
           '<button class="b g sm ico" onclick="PV.Settings.delPrinter(\''+p.id+'\')">'+I.trash+'</button></td></tr>').join('')+'</tbody></table>'
        : '<div style="color:var(--dim2);font-size:12.5px;margin-bottom:10px">No printers added. Optional, but handy for autocomplete when logging prints.</div>')+
@@ -6757,6 +7226,16 @@ const Settings = {
         '<button class="b d" onclick="PV.Settings.clearIndex()">Clear file index</button>'+
         '<button class="b d" onclick="PV.Settings.clearAll()">Erase everything</button></div></div>';
 
+    h += '<div class="panel"><h3>'+I.cube+' Headfit</h3>'+
+      '<p style="color:var(--dim);font-size:12.5px;line-height:1.65;margin:0 0 12px">'+
+      'A companion tool for anything worn on the head. Build a head from tape measurements, '+
+      'load a helmet or a mask onto it, and find the tight spots before committing to a print '+
+      'that runs for hours and sometimes days. Clearance painted onto your own head, a section '+
+      'cut through the narrowest point, swept gaskets for a mask seal, and printable sizing '+
+      'rings so you can measure yourself properly in the first place.</p>'+
+      '<a class="b g" href="https://printery.magikh0e.com/headfit.html" target="_blank" rel="noopener noreferrer">'+
+        I.ext+' Open Headfit</a>'+
+      '<div class="hint" style="margin-top:10px">Opens in your browser. Nothing you load there leaves it.</div></div>';
     /* Free, with nothing asked for and nothing taken, which is worth saying in
        the one place a person goes looking for what an app is doing with their
        data. Both links open outside: no payment anything is in this build. */
@@ -6783,6 +7262,13 @@ const Settings = {
           (FS.supported ? 'folder access available' : 'folder access unavailable'))+'</div>';
 
     v.innerHTML = h;
+    /* Twelve sections down one long page, so a row of links to each. */
+    const ix = [...v.querySelectorAll('.panel > h3')].map((h3, i)=>{
+      const id = 'set-' + i; h3.parentElement.id = id; h3.parentElement.style.scrollMarginTop = '12px';
+      return '<a href="#'+id+'" onclick="event.preventDefault();document.getElementById(\''+id+'\').scrollIntoView({behavior:\'smooth\'})">'+U.esc(h3.textContent.trim())+'</a>';
+    });
+    const bar = v.querySelector('.pv-bar');
+    if(bar) bar.insertAdjacentHTML('afterend', '<nav class="set-ix" aria-label="Settings sections">'+ix.join('')+'</nav>');
   },
 
   set(k, val){ Store.setting(k, val); if(k==='thumbSize') Toast.ok('New previews will use '+val+'px'); },
@@ -7181,7 +7667,7 @@ async function checkPerms(){
 }
 
 /* ============================================================
-   Demo — a throwaway library for ?demo, built in memory
+   Demo: a throwaway library for ?demo, built in memory
    ============================================================
    Someone arriving from a link has no reason yet to hand us a folder, and
    the app used to greet them with an empty grid and a file picker. This
@@ -7232,7 +7718,7 @@ const Demo = {
       '<b>Demo library.</b>' +
       '<span>Every model, print and spool below is invented, and nothing is saved. ' +
       'The real thing reads a folder you already have.</span>' +
-      '<a href="/">Get Printery</a>' +
+      '<a href="https://printery.magikh0e.com/#download">Get Printery</a>' +
       '<a class="q" href="./">Exit demo</a>';
     const app = document.querySelector('.pv-app');
     if(app) app.insertBefore(bar, app.firstChild);
@@ -7551,7 +8037,7 @@ const Demo = {
 };
 
 /* ============================================================
-   WhatsNew — what changed, in the app
+   WhatsNew: what changed, in the app
    ============================================================
    Written here rather than fetched from the releases API. The app makes no
    network calls at all and the CSP has nowhere to fetch from, and a changelog
@@ -7562,27 +8048,51 @@ const Demo = {
    Settings lists them too for anyone who would never think to press it. */
 const Keys = {
   rows: [
-    ['/', 'Jump to the search box'],
-    ['Arrow keys', 'Move around the library'],
-    ['Enter', 'Open the model you are on'],
-    ['Home / End', 'First or last model'],
-    ['Click', 'Open a model'],
-    ['MOD-click', 'Add a model to the selection, or take it out'],
-    ['← / →', 'Previous or next part, in the 3D view'],
-    ['Esc', 'Close whatever is open'],
-    ['?', 'This list']
+    ['Anywhere', [
+      [['/'], 'Jump to the search box'],
+      [['1','7'], 'Switch views, in the order of the tabs'],
+      [['?'], 'This list'],
+      [['Esc'], 'Back one step: closes a menu, then the dialog on top, then the one under it']]],
+    ['In the library, grid or list', [
+      [['\u2190','\u2191','\u2192','\u2193'], 'Move between models'],
+      [['Home'], 'First model'], [['End'], 'Last model'],
+      [['Enter'], 'Open the model you are on'],
+      [['Space'], 'Pick it, or let go of it; x does the same'],
+      [['f'], 'Mark it a favourite, or not'],
+      [['Esc'], 'Let go of everything picked']]],
+    ['With the mouse', [
+      [['MOD','click'], 'Pick a model, or let go of it'],
+      [['Shift','click'], 'Pick every model between the last one and this one']]],
+    ['In the 3D view', [
+      [['\u2190','\u2192'], 'Previous or next part']]]
   ],
   open(){
-    const mod = U.isMac() ? '⌘' : 'Ctrl';
+    const mod = U.isMac() ? '\u2318' : 'Ctrl';
     Modal.open('Keyboard',
-      '<dl class="kv">'+Keys.rows.map(([k,d])=>
-        '<dt style="white-space:nowrap"><kbd>'+U.esc(k.replace('MOD', mod))+'</kbd></dt><dd>'+U.esc(d)+'</dd>').join('')+'</dl>',
+      Keys.rows.map(([group, list])=>
+        '<h4 style="font-size:13px;color:var(--dim);margin:14px 0 8px">'+U.esc(group)+'</h4>'+
+        '<div style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;align-items:baseline;font-size:13.5px">'+
+        list.map(([keys, d])=>'<div style="white-space:nowrap">'+
+            keys.map(k=>'<kbd style="display:inline-block;min-width:22px;text-align:center;padding:3px 6px;border:1px solid var(--line2);'+
+              'border-bottom-width:2px;border-radius:5px;background:var(--bg3);font-size:12px">'+U.esc(k.replace('MOD', mod))+'</kbd>').join(' ')+
+          '</div><div style="color:var(--dim)">'+U.esc(d)+'</div>').join('')+
+        '</div>').join(''),
       '<div class="sp"></div><button class="b p" onclick="PV.Modal.back()">Close</button>');
   }
 };
 
 const WhatsNew = {
   notes: [
+    ['0.3.4', [
+      'Nothing you type is lost to a stray click any more. A click just outside a dialog, or Esc, used to close it and throw away a half-written print log. Once you have typed something, the first one only warns you.',
+      'Regenerate preview no longer deletes the old preview before it knows it can make a new one, and it asks before replacing a cover you picked yourself.',
+      'Quarantine means quarantine everywhere. Archive cleanup and deleting a single file used to delete for good whatever the setting said; they now follow it like everything else. Duplicates also lets you choose which copy to keep.',
+      'Logging a print takes the time as you see it everywhere else, 6h 17m, picks the spool you most likely used, and warns when the grams are more than the spool had left.',
+      'The queue counts down a run of several copies one at a time, can be put in your own order, shows whether each spool has enough for what is queued on it, and lets you undo a removal.',
+      'Much more of it works from the keyboard: Space picks a model, f marks a favourite, Shift-click picks a range, 1 to 7 switch views, and list view works the same as the grid. Press ? for the full list.',
+      'Screen readers now hear every form label, every toast, and which tab and view you are in. Small text is larger, the light theme has proper contrast for its colours, and the filament swatches are a proper size again instead of a thin line.',
+      'In the demo, the 3D view shows the model instead of an error.'
+    ]],
     ['0.3.3', [
       'Desktop only. The code that unpacks zips was replaced with a newer version after three security advisories against the old one. None of them could be reached from Printery, but it is fixed anyway, and the updater and the rest of the shell moved up with it.',
       'One difference you might see when extracting: a zip that stores a file under a full path, like /models/part.stl or one starting with a drive letter, used to have that file refused. It now lands inside the folder you chose, which is where it belongs. Names Windows reserves, such as NUL or anything with a colon in it, are refused.'
@@ -7733,7 +8243,7 @@ const WhatsNew = {
   requestAnimationFrame(()=>UI.renderSide());
 })();
 
-window.PV = {U, I, DB, Store, Toast, Prog, Modal, FS, Scan, Meta, Send, Share, Quarantine, AutoTag, Monitor, TagBox, AutoBackup, Render, Thumbs, Work,
+window.PV = {U, I, DB, Store, Toast, Prog, Modal, Pop, Forms, FS, Scan, Meta, Send, Share, Quarantine, AutoTag, Monitor, TagBox, AutoBackup, Render, Thumbs, Work,
   UI, Library, Detail, Viewer, Archive, Prints, Filament, Queue, Dupes, Stats, Settings, Demo, WhatsNew, Keys, SliceWatch, Cost, APP_VERSION};
 
 
