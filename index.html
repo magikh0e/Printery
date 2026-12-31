@@ -560,7 +560,7 @@ table.t td.trunc{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-sp
  * Copyright (C) 2026 magikh0e
  * License: GPL-3.0-or-later (https://www.gnu.org/licenses/gpl-3.0.html)
  */
-const APP_VERSION = '0.3.4';
+const APP_VERSION = '0.3.5';
 
 /* ============================================================
    U: utilities
@@ -8132,6 +8132,10 @@ const Keys = {
 
 const WhatsNew = {
   notes: [
+    ['0.3.5', [
+      'Desktop only. Open in slicer follows your slicer when an upgrade moves it. Creality Print 8.0 installs into a new folder beside 7.0, so the saved path pointed at nothing and opening a file just failed. Printery now looks for the same program next to where it was, and on Windows in the list of installed programs, which also catches an upgrade that renamed it, like Cura 4 to 5. When it finds it, it remembers the new place and tells you.',
+      'Settings, Slicer checks each slicer when you open it and marks any it cannot find. Each one has a folder button to point it at a different program, so you no longer have to remove it and add it again.'
+    ]],
     ['0.3.4', [
       'Nothing you type is lost to a stray click any more. A click just outside a dialog, or Esc, used to close it and throw away a half-written print log. Once you have typed something, the first one only warns you.',
       'Regenerate preview no longer deletes the old preview before it knows it can make a new one, and it asks before replacing a cover you picked yourself.',

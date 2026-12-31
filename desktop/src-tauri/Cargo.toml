@@ -1,6 +1,6 @@
 [package]
 name = "printvault-desktop"
-version = "0.3.4"
+version = "0.3.5"
 description = "Printery desktop client"
 authors = ["magikh0e"]
 edition = "2021"
