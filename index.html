@@ -564,7 +564,7 @@ table.t td.trunc{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-sp
  * Copyright (C) 2026 magikh0e
  * License: GPL-3.0-or-later (https://www.gnu.org/licenses/gpl-3.0.html)
  */
-const APP_VERSION = '0.3.5';
+const APP_VERSION = '0.3.6';
 
 /* ============================================================
    U: utilities
@@ -8328,6 +8328,11 @@ const Keys = {
 
 const WhatsNew = {
   notes: [
+    ['0.3.6', [
+      'In the light theme, previews from sliced files are no longer black tiles. The thumbnail a slicer saves in a gcode or 3MF has a clear background, and Printery used to paint the dark theme\'s grey behind it. It now leaves it clear, the way rendered previews already were. Previews made before this keep their dark background until you press Settings, Rebuild previews, which now finds and redraws them. Covers you picked yourself are left alone.',
+      'Pick several models in the library and you can now queue them all at once, or move them all to quarantine from More. Queue asks its questions once and adds a row for each, skipping any already waiting unless you untick that.',
+      'Prints shows its totals as one line instead of repeating the four tiles from Stats, and the line follows the printer and result filters.'
+    ]],
     ['0.3.5', [
       'Desktop only. Open in slicer follows your slicer when an upgrade moves it. Creality Print 8.0 installs into a new folder beside 7.0, so the saved path pointed at nothing and opening a file just failed. Printery now looks for the same program next to where it was, and on Windows in the list of installed programs, which also catches an upgrade that renamed it, like Cura 4 to 5. When it finds it, it remembers the new place and tells you.',
       'Settings, Slicer checks each slicer when you open it and marks any it cannot find. Each one has a folder button to point it at a different program, so you no longer have to remove it and add it again.'
