@@ -105,3 +105,89 @@ fn nothing_found_is_none() {
     let old = s.0.join("Gone 1.0/gone.exe");
     assert_eq!(relocate_program(&old), None);
 }
+
+fn entry(name: &str, icon: Option<String>, location: Option<String>) -> Installed {
+    Installed { name: name.into(), icon, location }
+}
+
+#[test]
+fn reads_the_icon_entry_however_it_is_written() {
+    assert_eq!(icon_path(r#""C:\Program Files\A\a.exe",0"#), Some(PathBuf::from(r"C:\Program Files\A\a.exe")));
+    assert_eq!(icon_path(r"C:\Program Files\A\a.exe,-101"), Some(PathBuf::from(r"C:\Program Files\A\a.exe")));
+    assert_eq!(icon_path(r"C:\Program Files\A\a.exe"), Some(PathBuf::from(r"C:\Program Files\A\a.exe")));
+    // OrcaSlicer 2.4.2 writes its folder twice.
+    assert_eq!(
+        icon_path(r"C:\Program Files\OrcaSlicer\C:\Program Files\OrcaSlicer\orca-slicer.exe"),
+        Some(PathBuf::from(r"C:\Program Files\OrcaSlicer\orca-slicer.exe"))
+    );
+    assert_eq!(icon_path(""), None);
+}
+
+#[test]
+fn installed_list_finds_a_program_that_was_renamed_too() {
+    // Cura 4 to 5: a new folder name and a new program name.
+    let s = Scratch::new("cura-rename");
+    let new = s.file("UltiMaker Cura 5.9.0/UltiMaker-Cura.exe");
+    s.file("UltiMaker Cura 5.9.0/Uninstall.exe");
+    let old = s.0.join("Ultimaker Cura 4.13.1/Cura.exe");
+    assert_eq!(relocate_program(&old), None, "nothing on disk links the two");
+    let list = vec![
+        entry("Bambu Studio", Some(s.file("Bambu Studio/bambu-studio.exe").display().to_string()), None),
+        entry("UltiMaker Cura 5.9.0", Some(format!("\"{}\",0", new.display())), None),
+    ];
+    assert_eq!(from_installed(&old, &list), Some(new));
+}
+
+#[test]
+fn installed_list_skips_uninstallers_and_falls_back_to_the_folder() {
+    let s = Scratch::new("uninst");
+    let new = s.file("Creality Print 8.0/CrealityPrint.exe");
+    let un = s.file("Creality Print 8.0/Uninstall.exe");
+    let old = s.0.join("Elsewhere/Creality Print 7.0/CrealityPrint.exe");
+    let list = vec![entry(
+        "Creality Print 8.0",
+        Some(un.display().to_string()),
+        Some(s.0.join("Creality Print 8.0").display().to_string()),
+    )];
+    assert_eq!(from_installed(&old, &list), Some(new));
+}
+
+#[test]
+fn installed_list_ignores_other_programs_and_short_names() {
+    let s = Scratch::new("unrelated");
+    let other = s.file("Bin Tool/bintool.exe");
+    let old = s.0.join("bin/run.exe");
+    let list = vec![
+        entry("Bin", Some(other.display().to_string()), None),
+        entry("Run", Some(other.display().to_string()), None),
+        entry("OrcaSlicer", Some(s.file("OrcaSlicer/orca-slicer.exe").display().to_string()), None),
+    ];
+    assert_eq!(from_installed(&old, &list), None);
+}
+
+#[test]
+fn installed_list_needs_the_program_to_exist() {
+    let s = Scratch::new("missing");
+    let old = s.0.join("Creality Print 7.0/CrealityPrint.exe");
+    let list = vec![entry(
+        "Creality Print 8.0",
+        Some(s.0.join("Creality Print 8.0/CrealityPrint.exe").display().to_string()),
+        None,
+    )];
+    assert_eq!(from_installed(&old, &list), None);
+}
+
+/// Reads this machine's real installed programs list. Not a pass or fail on
+/// anyone else's machine, so it only prints what it would match for a
+/// Creality Print 7.0 path. Run with --ignored --nocapture.
+#[test]
+#[ignore]
+fn show_this_machines_match() {
+    let old = PathBuf::from(r"C:\Program Files\Creality\Creality Print 7.0\CrealityPrint.exe");
+    let list = installed_programs();
+    println!("{} installed programs listed", list.len());
+    println!("beside the old path: {:?}", relocate_program(&old));
+    println!("from the installed list: {:?}", from_installed(&old, &list));
+    let cura = PathBuf::from(r"C:\Program Files\Ultimaker Cura 4.13.1\Cura.exe");
+    println!("an old Cura path: {:?}", from_installed(&cura, &list));
+}

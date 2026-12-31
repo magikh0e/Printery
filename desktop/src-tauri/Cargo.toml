@@ -63,6 +63,12 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSSharingService", "NSView", "NSWindow", "NSResponder", "NSGraphics"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSURL", "NSString", "NSGeometry"] }
 
+# Reading the installed programs list, to find a slicer an upgrade moved and
+# renamed. Already in the tree through the build tooling, so this pins
+# nothing new either.
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
 [profile.release]
 opt-level = "s"     # a webview shell, not a hot loop
 lto = true

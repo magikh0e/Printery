@@ -556,13 +556,139 @@ fn relocate_program(old: &Path) -> Option<PathBuf> {
         .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
 }
 
+/// One entry from the installed programs list: its name, the icon path the
+/// installer recorded, and its install folder. Either path may be missing.
+struct Installed {
+    name: String,
+    icon: Option<String>,
+    location: Option<String>,
+}
+
+/// A name reduced to the letters that identify the program: no version, no
+/// spaces, dashes or underscores. "UltiMaker Cura 5.9.0", the folder
+/// "Ultimaker Cura 4.13.1" and the file "UltiMaker-Cura.exe" without its
+/// extension all come out as "ultimakercura".
+fn squashed(name: &str) -> String {
+    unversioned(name).chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// The program an installer's icon entry points at. These come as
+/// `"C:\Path\app.exe",0` with or without the quotes and the index, and at
+/// least one real one (OrcaSlicer 2.4.2) writes its folder twice:
+/// `C:\Program Files\OrcaSlicer\C:\Program Files\OrcaSlicer\orca-slicer.exe`.
+/// The last drive letter in the string is where the real path starts.
+fn icon_path(raw: &str) -> Option<PathBuf> {
+    let mut s = raw.trim();
+    if let Some(i) = s.rfind(',') {
+        if s[i + 1..].trim().trim_start_matches('-').chars().all(|c| c.is_ascii_digit()) {
+            s = &s[..i];
+        }
+    }
+    let s = s.trim().trim_matches('"');
+    let b = s.as_bytes();
+    let start = (1..b.len().saturating_sub(1))
+        .rev()
+        .find(|&i| b[i] == b':' && (b[i + 1] == b'\\' || b[i + 1] == b'/') && b[i - 1].is_ascii_alphabetic())
+        .map(|i| i - 1)
+        .unwrap_or(0);
+    let p = PathBuf::from(&s[start..]);
+    if p.as_os_str().is_empty() { None } else { Some(p) }
+}
+
+/// The same program, found through the installed programs list, for when an
+/// upgrade renamed it as well as moving it. Cura 4 to 5 is the case: the
+/// folder went from "Ultimaker Cura 4.13.1" to "UltiMaker Cura 5.9.0" and the
+/// program inside from Cura.exe to UltiMaker-Cura.exe, so nothing on disk
+/// says the two are the same thing. The installer's own entry does.
+///
+/// An entry counts when its name, less the version, is the old folder's name
+/// or the old program's name, and the program it records exists. Names under
+/// four letters never count: a folder called "bin" must not match a program
+/// called Bin.
+fn from_installed(old: &Path, entries: &[Installed]) -> Option<PathBuf> {
+    let file = old.file_name()?.to_string_lossy().to_string();
+    let mut keys: Vec<String> = vec![squashed(old.file_stem()?.to_string_lossy().as_ref())];
+    if let Some(dir) = old.parent().and_then(|p| p.file_name()) {
+        keys.push(squashed(&dir.to_string_lossy()));
+    }
+    keys.retain(|k| k.len() >= 4);
+    let mut found: Vec<PathBuf> = Vec::new();
+    for e in entries {
+        if !keys.contains(&squashed(&e.name)) {
+            continue;
+        }
+        if let Some(p) = e.icon.as_deref().and_then(icon_path) {
+            let base = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if is_program(&p) && !base.contains("uninst") && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+                found.push(p);
+                continue;
+            }
+        }
+        // No usable icon entry. The install folder is trusted only for a
+        // program of the old name, because guessing which of its executables
+        // is the slicer is how the updater gets opened instead.
+        if let Some(loc) = e.location.as_deref().map(|l| l.trim().trim_matches('"')).filter(|l| !l.is_empty()) {
+            let p = Path::new(loc).join(&file);
+            if is_program(&p) {
+                found.push(p);
+            }
+        }
+    }
+    found
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+}
+
+#[cfg(windows)]
+fn installed_programs() -> Vec<Installed> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+    const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+    const UNINSTALL32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+    let mut out = Vec::new();
+    for (hive, path) in [
+        (HKEY_LOCAL_MACHINE, UNINSTALL),
+        (HKEY_LOCAL_MACHINE, UNINSTALL32),
+        (HKEY_CURRENT_USER, UNINSTALL),
+    ] {
+        let Ok(root) = RegKey::predef(hive).open_subkey_with_flags(path, KEY_READ) else {
+            continue;
+        };
+        for key in root.enum_keys().flatten() {
+            let Ok(sub) = root.open_subkey_with_flags(&key, KEY_READ) else {
+                continue;
+            };
+            let Ok(name) = sub.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            out.push(Installed {
+                name,
+                icon: sub.get_value::<String, _>("DisplayIcon").ok(),
+                location: sub.get_value::<String, _>("InstallLocation").ok(),
+            });
+        }
+    }
+    out
+}
+
+/// Only Windows keeps a list like this. On macOS an app keeps its name in
+/// Applications across upgrades, and Linux has nothing equivalent.
+#[cfg(not(windows))]
+fn installed_programs() -> Vec<Installed> {
+    Vec::new()
+}
+
 /// The saved path if it is still there, where it went if it moved, or nothing.
+/// Looks beside the old path first, then in the installed programs list.
 #[tauri::command]
 async fn pv_find_exe(path: String) -> Option<String> {
-    if path.trim().is_empty() {
+    let old = PathBuf::from(path.trim());
+    if old.as_os_str().is_empty() {
         return None;
     }
-    relocate_program(Path::new(path.trim())).map(|p| p.to_string_lossy().to_string())
+    relocate_program(&old)
+        .or_else(|| from_installed(&old, &installed_programs()))
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 /// Pick a program, for choosing a slicer in settings.

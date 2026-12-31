@@ -2717,6 +2717,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "walkdir",
+ "winreg",
  "zip",
 ]
 
