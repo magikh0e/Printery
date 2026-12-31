@@ -2349,7 +2349,10 @@ async function imgThumb(blob, size){
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = H;
   const cx = cv.getContext('2d');
-  cx.fillStyle = '#151920'; cx.fillRect(0,0,W,H);
+  /* No fill. Slicer thumbnails from gcode and 3MF are mostly transparent
+     PNGs, and painting them onto the dark theme's grey made every sliced
+     model a black tile in the light theme. Left clear, they sit on the card
+     like the rendered previews do. Photos are opaque and look the same. */
   const s = Math.max(W/bmp.width, H/bmp.height);
   const dw = bmp.width*s, dh = bmp.height*s;
   cx.imageSmoothingQuality = 'high';
@@ -7196,7 +7199,7 @@ const Settings = {
     h += Demo.on ? '<div class="hint" style="margin-top:12px">The demo library is invented, so there is no folder here to add or rescan.</div></div>' :
       '<div style="display:flex;gap:8px;margin-top:12px"><button class="b p" onclick="PV.Scan.addRoot()">'+I.plus+' Add folder</button>'+
       (Store.roots.length?'<button class="b" onclick="PV.Scan.run()">'+I.refresh+' Rescan all</button>':'')+
-      (Store.models.length?'<button class="b" onclick="PV.Settings.regenAll()">'+I.img+' Rebuild missing previews</button>':'')+'</div></div>';
+      (Store.models.length?'<button class="b" onclick="PV.Settings.regenAll()" title="Makes any preview that is missing, and redraws any still on the old dark background">'+I.img+' Rebuild previews</button>':'')+'</div></div>';
 
     h += '<div class="panel"><h3>'+I.tag+' Tags</h3>'+
       '<p style="color:var(--dim);font-size:12.5px;line-height:1.65;margin:0 0 12px">Your folder names already say '+
@@ -7590,19 +7593,79 @@ const Settings = {
   /* Two things count as missing: no preview at all, and a preview id pointing
      at an image that is no longer there. The second kind shows as an empty
      card while still claiming to have a preview, so it never got rebuilt. */
+  /* Missing previews, and the ones still baked onto the dark grey every
+     preview used to be painted on. Those turned the light theme's grid into
+     black tiles and stayed that way, because nothing ever made them again.
+     A slicer thumbnail lives on its gcode or 3MF, so those are cleared and
+     re-read by a rescan; the rest are rendered on a copy and only swapped in
+     when that worked. A cover you picked yourself is never touched. */
   async regenAll(){
     Prog.start('Checking previews...');
     let have;
     try{ have = new Set(await DB.keys('thumbs')); }catch(e){ have = null; }
     const missing = Store.models.filter(m=>!m.thumbId || (have && !have.has(m.thumbId)));
-    if(!missing.length){ Prog.stop(); return Toast.ok('Every model already has a preview'); }
+    const dark = have ? await Settings.darkThumbs(Array.from(have)) : new Set();
+    const darkFiles = Store.files.filter(f=>f.thumbId && dark.has(f.thumbId));
+    const darkModels = Store.models.filter(m=>m.thumbId && dark.has(m.thumbId) && m.thumbSrc !== 'user' &&
+      !darkFiles.some(f=>f.thumbId === m.thumbId));
+    Prog.stop();
+    if(!missing.length && !darkFiles.length && !darkModels.length) return Toast.ok('Every model already has a preview');
+
+    if(darkFiles.length){
+      for(const f of darkFiles){ f.thumbId = null; if(f.ext === '3mf') delete f.projV; else delete f.metaV; }
+      await DB.putMany('files', darkFiles.map(f=>Object.assign({}, f)));
+      await Scan.run(U.uniq(darkFiles.map(f=>f.rootId)));
+    }
+
     const dangling = missing.filter(m=>m.thumbId).length;
     for(const m of missing) m.thumbId = null;
-    Prog.set('Rebuilding '+missing.length+' previews...', 0, missing.length);
-    await Scan.thumbnails(missing, true);
-    Prog.stop(); Thumbs._urls.clear(); UI.render();
-    Toast.ok('Rebuilt '+missing.filter(m=>m.thumbId).length+' of '+missing.length+
-      (dangling ? ', including '+dangling+' that pointed at an image that had gone' : ''));
+    if(missing.length){
+      Prog.start('Rebuilding '+missing.length+' previews...');
+      await Scan.thumbnails(missing, true);
+      Prog.stop();
+    }
+    let redone = 0;
+    if(darkModels.length){
+      Prog.start('Redrawing previews...');
+      for(let i=0;i<darkModels.length;i++){
+        if(Prog.cancelled) break;
+        const m = darkModels[i];
+        Prog.set('Redrawing previews ('+(i+1)+'/'+darkModels.length+')', i, darkModels.length);
+        const tmp = Object.assign({}, m, {thumbId:null});
+        try{ await Scan.thumbOne(tmp, Store.settings.thumbSize); }catch(e){ continue; }
+        if(tmp.thumbId){ m.thumbId = tmp.thumbId; m.thumbSrc = tmp.thumbSrc; m.thumbFile = tmp.thumbFile; redone++; }
+      }
+      await DB.putMany('models', darkModels);
+      Prog.stop();
+    }
+    Thumbs._urls.clear(); UI.render();
+    const bits = [];
+    if(missing.length) bits.push('rebuilt '+missing.filter(m=>m.thumbId).length+' of '+missing.length+' missing'+
+      (dangling ? ' ('+dangling+' pointed at an image that had gone)' : ''));
+    if(darkFiles.length || darkModels.length) bits.push('redrew '+(darkFiles.length + redone)+' on the old dark background');
+    Toast.ok(bits.join(', ').replace(/^./, c=>c.toUpperCase()));
+  },
+  /* Previews whose four corners are the old baked grey, #151920 for images
+     and #161a1f for renders. Read one at a time so a big library is not
+     held in memory all at once. */
+  async darkThumbs(ids){
+    const out = new Set();
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d', {willReadFrequently:true});
+    const near = (d, i)=>d[i+3] === 255 && Math.abs(d[i]-21) <= 6 && Math.abs(d[i+1]-25) <= 6 && Math.abs(d[i+2]-31) <= 6;
+    for(let i=0;i<ids.length;i++){
+      if(i % 40 === 0) Prog.set('Checking previews ('+(i+1)+'/'+ids.length+')', i, ids.length);
+      try{
+        const rec = await DB.get('thumbs', ids[i]);
+        if(!rec || !rec.blob) continue;
+        const bmp = await createImageBitmap(rec.blob);
+        cv.width = bmp.width; cv.height = bmp.height;
+        cx.clearRect(0, 0, cv.width, cv.height);
+        cx.drawImage(bmp, 0, 0); bmp.close && bmp.close();
+        const w = cv.width, h = cv.height;
+        if([[1,1],[w-2,1],[1,h-2],[w-2,h-2]].every(([x,y])=>near(cx.getImageData(x, y, 1, 1).data, 0))) out.add(ids[i]);
+      }catch(e){ /* unreadable, leave it */ }
+    }
+    return out;
   },
 
   backupData(){
