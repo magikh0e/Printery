@@ -467,6 +467,104 @@ fn show_share_sheet(window: &tauri::WebviewWindow, paths: &[String]) -> Result<(
     Ok(())
 }
 
+/// A program name with its version numbers taken out, so two releases of the
+/// same thing compare equal. "Creality Print 7.0" and "Creality Print 8.0" both
+/// come out as "creality print ", and "OrcaSlicer_Linux_V2.3.0.AppImage" and
+/// its successor both as "orcaslicer_linux_appimage". A v counts as part of
+/// the number only when it starts one, so the v in "prusa-gcodeviewer" stays.
+fn unversioned(name: &str) -> String {
+    let c: Vec<char> = name.to_lowercase().chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        let starts_v = c[i] == 'v'
+            && c.get(i + 1).is_some_and(|n| n.is_ascii_digit())
+            && (i == 0 || !c[i - 1].is_alphabetic());
+        if c[i].is_ascii_digit() || starts_v {
+            i += 1;
+            while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') {
+                i += 1;
+            }
+        } else {
+            out.push(c[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn is_program(p: &Path) -> bool {
+    p.is_file() || (p.is_dir() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
+}
+
+/// Where a program went, when the path saved for it no longer exists.
+///
+/// Slicer installers that put the version in the path move the program on
+/// every upgrade: Creality Print 7.0 to 8.0 went from one folder to another,
+/// Cura does the same, and a versioned AppImage is a new file name each time.
+/// The saved path then pointed at nothing and Open in slicer just failed.
+///
+/// Looks in two places only, so it cannot wander off and pick something
+/// unrelated: the same folder, for a file whose name differs only by version,
+/// and the folders beside it whose names differ only by version, for the same
+/// program inside. The newest match wins, which after an upgrade is the new
+/// one when the installer has left the old folder behind.
+fn relocate_program(old: &Path) -> Option<PathBuf> {
+    if is_program(old) {
+        return Some(old.to_path_buf());
+    }
+    let file = old.file_name()?.to_string_lossy().to_string();
+    let want = unversioned(&file);
+    let parent = old.parent()?;
+    let mut found: Vec<PathBuf> = Vec::new();
+    let named = |p: &Path, w: &str| p.file_name().is_some_and(|n| unversioned(&n.to_string_lossy()) == w);
+
+    if let Ok(rd) = fs::read_dir(parent) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if is_program(&p) && named(&p, &want) {
+                found.push(p);
+            }
+        }
+    }
+    if let (Some(pname), Some(grand)) = (parent.file_name(), parent.parent()) {
+        let folder = unversioned(&pname.to_string_lossy());
+        if let Ok(rd) = fs::read_dir(grand) {
+            for e in rd.flatten() {
+                let d = e.path();
+                if !d.is_dir() || d == parent || !named(&d, &folder) {
+                    continue;
+                }
+                let same = d.join(&file);
+                if is_program(&same) {
+                    found.push(same);
+                    continue;
+                }
+                if let Ok(inner) = fs::read_dir(&d) {
+                    for f in inner.flatten() {
+                        let p = f.path();
+                        if is_program(&p) && named(&p, &want) {
+                            found.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+}
+
+/// The saved path if it is still there, where it went if it moved, or nothing.
+#[tauri::command]
+async fn pv_find_exe(path: String) -> Option<String> {
+    if path.trim().is_empty() {
+        return None;
+    }
+    relocate_program(Path::new(path.trim())).map(|p| p.to_string_lossy().to_string())
+}
+
 /// Pick a program, for choosing a slicer in settings.
 #[tauri::command]
 async fn pv_pick_exe(app: tauri::AppHandle) -> Option<String> {
@@ -1034,6 +1132,7 @@ pub fn run() {
             pv_open,
             pv_open_with,
             pv_pick_exe,
+            pv_find_exe,
             pv_printer_probe,
             pv_printer_send,
             pv_printer_status,
@@ -1075,3 +1174,5 @@ pub fn run() {
 
 #[cfg(test)]
 mod extract_tests;
+#[cfg(test)]
+mod relocate_tests;

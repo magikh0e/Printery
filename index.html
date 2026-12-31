@@ -2318,6 +2318,7 @@ const DesktopFS = Object.assign({}, FSCommon, {
     await DesktopFS._call('pv_open_with', {root: DesktopFS._root(rootId), rel: path, exe: exe||''});
   },
   pickExe(){ return DesktopFS._call('pv_pick_exe'); },
+  findExe(path){ return DesktopFS._call('pv_find_exe', {path: path||''}); },
   probePrinter(addr, apiKey){ return DesktopFS._call('pv_printer_probe', {addr, apiKey: apiKey||null}); },
   printerStatus(p){
     return DesktopFS._call('pv_printer_status', {addr: p.addr, flavour: p.flavour||'moonraker', apiKey: p.apiKey||null});
@@ -5688,8 +5689,19 @@ const Send = {
     const sl = slicerId ? (Store.settings.slicers||[]).find(x=>x.id === slicerId) : null;
     // No id, or an id that no longer matches anything, falls back to the file
     // association, which is what the app did before there was a list.
-    const exe = sl ? sl.path : (Store.settings.slicerPath || '');
+    let exe = sl ? sl.path : (Store.settings.slicerPath || '');
     try{
+      /* An upgrade can move the program. Creality Print 8.0 went into a new
+         folder next to 7.0's and the saved path pointed at nothing, so follow
+         it before giving up, and remember where it went. */
+      if(exe && FS.findExe){
+        const now = await FS.findExe(exe);
+        if(!now){
+          return Toast.err((sl ? sl.name : 'Your slicer')+' is not at '+exe+' any more. '+
+            'Point Printery at the new one under Settings, Slicer.');
+        }
+        if(now !== exe){ await Settings.slicerMoved(sl, exe, now); exe = now; }
+      }
       await FS.openWith(f.rootId, f.path, exe);
       Modal.close();
       Toast.ok(sl ? 'Opening '+f.name+' in '+sl.name : 'Opening '+f.name);
@@ -7108,6 +7120,8 @@ const Settings = {
                   '<span class="n" title="'+U.attr(sl.path)+'"><b>'+U.esc(sl.name)+'</b></span>'+
                   '<span class="z mono" style="color:var(--dim2);overflow:hidden;text-overflow:ellipsis">'+
                     U.esc(U.osBase(sl.path))+'</span>'+
+                  '<span class="z" id="slw-'+sl.id+'" style="color:var(--bad);font-size:12px"></span>'+
+                  '<button class="b g sm ico" title="Point at a different program" onclick="PV.Settings.repickSlicer(\''+sl.id+'\')">'+I.folder+'</button>'+
                   '<button class="b g sm ico" title="Rename" onclick="PV.Settings.renameSlicer(\''+sl.id+'\')">'+I.edit+'</button>'+
                   '<button class="b g sm ico dgr" title="Remove" onclick="PV.Settings.removeSlicer(\''+sl.id+'\')">'+I.trash+'</button>'+
                 '</div>').join('')+
@@ -7115,6 +7129,7 @@ const Settings = {
           : '<div style="color:var(--dim2);font-size:12.5px;margin-bottom:8px">'+
             'None set. Files open with whatever this machine associates them with.</div>')+
         '<button class="b" onclick="PV.Settings.pickSlicer()">'+I.plus+' Add a slicer</button></div>';
+      if((s.slicers||[]).length && FS.findExe) setTimeout(()=>PV.Settings.checkSlicers(), 0);
     }
 
     /* Headfit is a separate tool on the site rather than part of this app, so
@@ -7361,6 +7376,40 @@ const Settings = {
     await Store.setting('slicerPath', list[0].path);
     UI.render();
     Toast.ok('Added '+name);
+  },
+
+  /* Checked each time Settings opens, so a slicer an upgrade moved is followed
+     here too, and one that is really gone says so instead of waiting for Open
+     in slicer to fail. */
+  async checkSlicers(){
+    for(const sl of (Store.settings.slicers || [])){
+      let now = null;
+      try{ now = await FS.findExe(sl.path); }catch(e){ continue; }
+      if(now && now !== sl.path){ await Settings.slicerMoved(sl, sl.path, now); continue; }
+      const el = document.getElementById('slw-'+sl.id);
+      if(el) el.textContent = now ? '' : 'Not found. Use the folder button to point at it again.';
+    }
+  },
+  async slicerMoved(sl, from, to){
+    const list = (Store.settings.slicers || []).slice();
+    const hit = sl ? list.find(x=>x.id === sl.id) : null;
+    if(hit){ hit.path = to; await Store.setting('slicers', list); }
+    // The old single setting follows the first in the list, as everywhere else,
+    // or the move itself when there is no list.
+    await Store.setting('slicerPath', list.length ? list[0].path : to);
+    Toast.ok((sl ? sl.name : 'Your slicer')+' moved with an upgrade. Printery found it at '+to);
+    if(document.getElementById('slw-'+(sl&&sl.id))) UI.render();
+  },
+  async repickSlicer(id){
+    const list = (Store.settings.slicers || []).slice();
+    const sl = list.find(x=>x.id === id); if(!sl || !FS.pickExe) return;
+    const p = await FS.pickExe();
+    if(!p) return;
+    sl.path = p;
+    await Store.setting('slicers', list);
+    await Store.setting('slicerPath', list[0].path);
+    UI.render();
+    Toast.ok(sl.name+' now opens '+U.osBase(p));
   },
 
   renameSlicer(id){
