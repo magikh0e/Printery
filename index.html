@@ -267,6 +267,10 @@ input[type=checkbox]{width:auto;accent-color:var(--acc);cursor:pointer}
 .stat .k{font-size:12.5px;font-weight:600;color:var(--dim);margin-bottom:5px}
 .stat .v{font:700 21px/1.1 var(--mono);letter-spacing:-.02em}
 .stat .sub{font-size:12.5px;color:var(--dim2);margin-top:3px}
+.sumline{display:flex;flex-wrap:wrap;gap:4px 18px;margin:-4px 0 14px;font-size:12.5px;color:var(--dim)}
+.sumline b{font:600 13px var(--mono);color:var(--txt)}
+.sumline a{color:var(--acc-tx)}
+.sumline .z{color:var(--dim2)}
 .note{background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;color:var(--dim);line-height:1.6;margin-bottom:13px;max-width:78ch}
 .note b{color:var(--txt)}
 .note.bad{background:rgba(255,96,96,.08);border-color:rgba(255,96,96,.4)}
@@ -3429,11 +3433,14 @@ const Library = {
       (!Library.sel.size && all.length > 1 && !s.learnedSelect
         ? '<span class="z kbd-only" style="color:var(--dim2)">'+
           (U.isMac() ? '⌘' : 'Ctrl')+'-click to pick several</span>' : '')+
+      /* Edit and Queue are what a selection is mostly for, so they sit in the
+         bar. Share and the quarantine live one click away under More, which
+         keeps the bar to one row and keeps the destructive one off it. */
       (Library.sel.size ? '<button class="b sm p" onclick="PV.Library.bulk()">'+I.tag+' Edit '+Library.sel.size+' selected</button>'+
+        '<button class="b sm" onclick="PV.Queue.addMany(Array.from(PV.Library.sel))">'+I.queue+' Queue</button>'+
+        '<button class="b sm" aria-haspopup="menu" onclick="PV.Library.selMenu(this)">'+I.dots+' More</button>'+
         (Library.sel.size < all.length ? '<button class="b sm" onclick="PV.Library.selectAll()">Select all '+all.length.toLocaleString()+'</button>' : '')+
         '<button class="b sm g" onclick="PV.Library.selNone()" title="Esc">Clear selection</button>' : '')+
-      (Library.sel.size && FS.canShare
-        ? '<button class="b sm" onclick="PV.Share.open(Array.from(PV.Library.sel))">'+I.share+' Share</button>' : '')+
       (f.quick==='arch' && all.some(m=>m.archiveExt==='zip' || (m.archiveExt==='7z' && FS.list7z))
         ? '<button class="b sm p" onclick="PV.Archive.bulkPrompt()">'+I.dl+' Extract all</button>' : '')+
       '<div class="seg">'+
@@ -3669,6 +3676,82 @@ const Library = {
     return Array.from(m.entries()).sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]));
   },
   bulkClear(){ Library.sel.clear(); Modal.close(); UI.render(); },
+  selMenu(anchor){
+    const it = Pop.item, n = Library.sel.size;
+    const quarantine = Store.settings.dupeAction !== 'delete';
+    const files = Library.selFiles().length;
+    Pop.open(anchor,
+      (FS.canShare ? it(I.share, 'Share', 'PV.Share.open(Array.from(PV.Library.sel))') + '<hr>' : '') +
+      it(I.trash, quarantine ? 'Move '+n+' to quarantine' : 'Delete '+n+' permanently', 'PV.Library.bulkRemove()',
+         files + (files === 1 ? ' file' : ' files'), 'd'));
+  },
+  selFiles(){
+    return Array.from(Library.sel).flatMap(id=>Store.modelFiles(id));
+  },
+  /* The model window's Move to quarantine, for a whole selection. Same
+     setting, same rule: quarantine is a plain confirm because it can be put
+     back, and deleting outright means typing it, whatever the count. */
+  bulkRemove(){
+    const models = Array.from(Library.sel).map(id=>Store.model(id)).filter(Boolean);
+    const files = Library.selFiles();
+    if(!files.length) return Toast.err('Nothing to move');
+    const quarantine = Store.settings.dupeAction !== 'delete';
+    const qdir = Store.settings.quarantineDir || '_PrintVault_quarantine';
+    const bytes = files.reduce((s,f)=>s+(f.size||0), 0);
+    const what = models.length+' model'+(models.length===1?'':'s')+', '+files.length+' file'+(files.length===1?'':'s')+', '+U.bytes(bytes);
+    const list = models.slice(0, 8).map(m=>U.esc(m.name)).join('<br>') +
+      (models.length > 8 ? '<br>and '+(models.length-8)+' more' : '');
+
+    const run = async ()=>{
+      Modal.close();
+      const verb = quarantine ? 'Moving' : 'Deleting';
+      Prog.start(verb+' '+models.length+' models...');
+      const gone = new Set(), roots = new Set();
+      let fail = 0, done = 0;
+      for(const m of models){
+        const mf = Store.modelFiles(m.id);
+        let mfail = 0;
+        for(const f of mf){
+          if(Prog.cancelled) break;
+          Prog.set(verb+' ('+(done+1)+'/'+files.length+') '+f.name, done, files.length);
+          done++;
+          try{
+            if(quarantine) await FS.moveToQuarantine(f.rootId, f.path, qdir);
+            else await FS.deleteFile(f.rootId, f.path);
+            gone.add(f.id); roots.add(f.rootId);
+          }catch(e){
+            fail++; mfail++;
+            if(fail === 1) Toast.err((quarantine?'Move':'Delete')+' failed: '+e.message);
+          }
+        }
+        // the emptied folder goes too, as it does for one model
+        if(!mfail && mf.length && m.path && !(mf.length === 1 && mf[0].path === m.path)){
+          try{ await FS.removeDir(m.rootId, m.path); }catch(e){}
+        }
+        if(Prog.cancelled) break;
+      }
+      Prog.stop();
+      Library.sel.clear();
+      if(gone.size){
+        Toast.ok((quarantine?'Moved ':'Deleted ')+gone.size+' file'+(gone.size===1?'':'s')+
+                 (fail?', '+fail+' failed':'')+', reindexing');
+        await Scan.run(Array.from(roots));
+      } else UI.render();
+    };
+
+    const body = '<b>'+what+'</b>'+
+      '<div class="mono" style="margin-top:8px;font-size:11.5px;color:var(--dim2);max-height:140px;overflow:auto">'+list+'</div>';
+    if(!quarantine){
+      const one = models.length === 1;
+      return Modal.confirmTyped('Delete '+(one ? '"'+U.esc(models[0].name)+'"' : models.length+' models')+'?',
+        body+'<div style="margin-top:10px">This permanently removes '+(one?'it':'them')+' from disk. There is no Recycle Bin and Printery cannot bring them back.</div>',
+        'DELETE', run, I.trash+' Delete permanently');
+    }
+    Modal.confirm('Move '+models.length+' model'+(models.length===1?'':'s')+' to quarantine?',
+      body+'<div style="margin-top:10px">Everything moves to <b>'+U.esc(qdir)+'</b> inside each library folder. '+
+        '<b>Settings, Show what is in quarantine</b> puts any of it back.</div>',
+      run, 'Move to quarantine', true);
+  },
   async bulkApply(){
     const add = Modal.val('bTags').split(',').map(s=>s.trim()).filter(Boolean);
     const rem = Modal.val('bRem').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
@@ -4747,16 +4830,20 @@ const Prints = {
         RESULTS.map(r=>'<option value="'+r[0]+'"'+(Prints.filter.result===r[0]?' selected':'')+'>'+r[1]+'</option>').join('')+'</select>'+
       '<button class="b sm p" onclick="PV.Prints.log()">'+I.plus+' Log print</button></div>';
 
-    if(Store.prints.length) h += '<div class="stats">'+
-      '<div class="stat"><div class="k">Prints</div><div class="v">'+all.length+'</div>'+
-        '<div class="sub">'+(all.length?Math.round(ok/all.length*100)+'% success':'no data')+'</div></div>'+
-      '<div class="stat"><div class="k">Filament used</div><div class="v">'+U.num(g/1000,2)+'<span style="font-size:13px;color:var(--dim2)"> kg</span></div>'+
-        '<div class="sub">'+U.num(g,0)+' g total</div></div>'+
-      '<div class="stat"><div class="k">Machine time</div><div class="v">'+U.num(t/60,0)+'<span style="font-size:13px;color:var(--dim2)"> h</span></div>'+
-        '<div class="sub">'+U.dur(t)+'</div></div>'+
-      '<div class="stat"><div class="k">Est. cost</div><div class="v">'+U.money(c)+'</div>'+
-        '<div class="sub">filament + power</div></div>'+
-      '</div>';
+    /* Stats has the same four tiles for the whole history, so here they are
+       one line instead, and the line follows the filters: pick a printer and
+       it says what that printer has done. */
+    if(all.length){
+      const filtered = all.length !== Store.prints.length;
+      h += '<p class="sumline">'+
+        '<span><b>'+(all.length?Math.round(ok/all.length*100):0)+'%</b> success</span>'+
+        '<span><b>'+U.num(g/1000,2)+'</b> kg filament</span>'+
+        '<span><b>'+U.num(t/60,0)+'</b> h on the machine</span>'+
+        (c ? '<span><b>'+U.money(c)+'</b> est. cost</span>' : '')+
+        (filtered ? '<span class="z">for these '+all.length+'</span>'
+                  : '<a href="#" onclick="event.preventDefault();PV.UI.go(\'stats\')">More in Stats</a>')+
+        '</p>';
+    }
 
     if(!all.length && Store.prints.length){
       // hidden rather than absent, which is a very different thing to be told
@@ -6116,22 +6203,68 @@ const Queue = {
       '<div class="f"><label>Model</label><select id="qModel">'+
         (models.length > 4000 && cur ? '<option value="'+U.attr(cur)+'" selected>'+U.esc((Store.model(cur)||{}).name||'')+'</option>'
          : models.map(x=>'<option value="'+U.attr(x.id)+'"'+(cur===x.id?' selected':'')+'>'+U.esc(x.name)+'</option>').join(''))+
-        '</select></div>'+
-      '<div class="fr3">'+
-        '<div class="f"><label>Quantity</label><input type="number" min="1" id="qQty" value="'+U.attr(q?q.qty:1)+'"></div>'+
-        '<div class="f"><label>Priority</label><select id="qPrio">'+
-          PRIOS.map(p=>'<option value="'+p[0]+'"'+((q?q.priority:'md')===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
-        '<div class="f"><label>Printer</label><input id="qPrinter" list="prnList2" value="'+U.attr(q?q.printer:Store.settings.defaultPrinter)+'">'+
+        '</select></div>'+ Queue.fields(q),
+      '<div class="sp"></div><button class="b" onclick="PV.Modal.back()">Cancel</button>'+
+      '<button class="b p" onclick="PV.Queue.save('+(q?"'"+q.id+"'":'null')+')">'+(q?'Save':'Add')+'</button>');
+  },
+  /* Everything about a queue row except which model it is, so one model and
+     a whole library selection are asked the same questions in the same order. */
+  fields(q){
+    return '<div class="fr3">'+
+        '<div class="f"><label for="qQty">'+(q===undefined?'Copies of each':'Quantity')+'</label><input type="number" min="1" id="qQty" value="'+U.attr(q?q.qty:1)+'"></div>'+
+        '<div class="f"><label for="qPrio">Priority</label><select id="qPrio">'+
+          PRIOS.map(p=>'<option value="'+p[0]+'"'+(((q&&q.priority)||'md')===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
+        '<div class="f"><label for="qPrinter">Printer</label><input id="qPrinter" list="prnList2" value="'+U.attr(q?q.printer:Store.settings.defaultPrinter)+'">'+
           '<datalist id="prnList2">'+U.uniq(Store.printers.map(x=>x.name).concat(Store.prints.map(x=>x.printer)).filter(Boolean))
             .map(n=>'<option value="'+U.attr(n)+'">').join('')+'</datalist></div>'+
       '</div>'+
-      '<div class="f"><label>Filament</label><select id="qFil"><option value="">(decide later)</option>'+
+      '<div class="f"><label for="qFil">Filament</label><select id="qFil"><option value="">(decide later)</option>'+
         Store.filaments.filter(f=>!f.archived).map(f=>'<option value="'+U.attr(f.id)+'"'+((q&&q.filamentId)===f.id?' selected':'')+'>'+
           U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('')+
         '</select></div>'+
-      '<div class="f"><label>Notes</label><input id="qNotes" value="'+U.attr(q?q.notes:'')+'" placeholder="Scale to 120%, print in vase mode"></div>',
+      '<div class="f"><label for="qNotes">Notes</label><input id="qNotes" value="'+U.attr(q?q.notes:'')+'" placeholder="Scale to 120%, print in vase mode"></div>';
+  },
+  /* A library selection, one row per model, all sharing the same answers.
+     Anything already waiting is skipped unless you untick it, because a second
+     row for the same model is more often a slip than a plan. */
+  addMany(ids){
+    ids = (ids||[]).filter(id=>Store.model(id));
+    if(!ids.length) return;
+    if(ids.length === 1) return Queue.add(ids[0]);
+    const waiting = Queue.waiting(ids).length;
+    Queue._many = ids;
+    const names = ids.slice(0, 6).map(id=>U.esc(Store.model(id).name)).join('<br>') +
+      (ids.length > 6 ? '<br>and '+(ids.length-6)+' more' : '');
+    Modal.open('Queue '+ids.length+' models',
+      '<div class="f"><label>Models</label><div class="hint" style="max-height:110px;overflow:auto">'+names+'</div></div>'+
+      Queue.fields(undefined)+
+      // the button counts what will actually be added, ticked or not
+      (waiting ? '<label class="chk"><input type="checkbox" id="qSkip" checked onchange="document.getElementById(\'qManyN\').textContent='+
+        'this.checked?'+(ids.length-waiting)+':'+ids.length+'"> Skip the '+
+        (waiting===1 ? 'one already' : waiting+' already')+' in the queue</label>' : ''),
       '<div class="sp"></div><button class="b" onclick="PV.Modal.back()">Cancel</button>'+
-      '<button class="b p" onclick="PV.Queue.save('+(q?"'"+q.id+"'":'null')+')">'+(q?'Save':'Add')+'</button>');
+      '<button class="b p" onclick="PV.Queue.saveMany()">'+I.plus+' Add <span id="qManyN">'+(ids.length-waiting)+'</span></button>');
+  },
+  waiting(ids){
+    return ids.filter(id=>Store.queue.some(q=>q.status!=='done' && q.modelId===id));
+  },
+  async saveMany(){
+    let ids = (Queue._many||[]).filter(id=>Store.model(id));
+    const skipped = Modal.val('qSkip') ? Queue.waiting(ids) : [];
+    ids = ids.filter(id=>!skipped.includes(id));
+    const base = {qty: Math.max(1, Modal.num('qQty')||1), priority: Modal.val('qPrio'),
+      printer: Modal.val('qPrinter').trim(), filamentId: Modal.val('qFil'), notes: Modal.val('qNotes').trim()};
+    const now = Date.now();
+    // addedAt steps by a millisecond so they keep the order they were picked in
+    for(let i=0;i<ids.length;i++){
+      const m = Store.model(ids[i]);
+      await Store.put('queue', Object.assign({id:U.id('q'), addedAt:now+i, status:'pending', modelId:m.id, name:m.name}, base));
+    }
+    Queue._many = null;
+    Library.sel.clear();
+    Modal.close(); UI.render();
+    if(!ids.length) return Toast.ok('All of them were already in the queue');
+    Toast.ok('Added '+ids.length+' to the queue'+(skipped.length ? ', skipped '+skipped.length+' already there' : ''));
   },
   async save(id){
     const modelId = Modal.val('qModel');
