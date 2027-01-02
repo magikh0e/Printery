@@ -1143,6 +1143,56 @@ async fn pv_printer_status(addr: String, flavour: String, api_key: Option<String
     }
 }
 
+/// GET a Moonraker endpoint and hand back its `result`. Short timeout: these
+/// are small JSON answers, and a printer that is off should not hold up the
+/// poll that asked.
+async fn moonraker_get(addr: &str, path: &str, query: &[(&str, String)]) -> Result<serde_json::Value, String> {
+    let c = client()?;
+    let r = c
+        .get(format!("{}{}", base_url(addr), path))
+        .query(query)
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let code = r.status();
+    if !code.is_success() {
+        return Err(format!("{} answered {}", path, code.as_u16()));
+    }
+    let v: serde_json::Value = r.json().await.map_err(|e| e.to_string())?;
+    Ok(v["result"].clone())
+}
+
+/// The jobs a Moonraker printer has run since a point in time, oldest first.
+///
+/// This is what lets a print that started and finished while Printery was
+/// closed still get logged. OctoPrint keeps no history of its own, so it
+/// gets an empty list rather than an error.
+#[tauri::command]
+async fn pv_printer_history(addr: String, flavour: String, since: f64) -> Result<serde_json::Value, String> {
+    if flavour == "octoprint" {
+        return Ok(serde_json::json!([]));
+    }
+    let res = moonraker_get(&addr, "/server/history/list", &[
+        ("limit", "100".into()),
+        ("order", "asc".into()),
+        ("since", format!("{}", since)),
+    ]).await?;
+    Ok(res["jobs"].clone())
+}
+
+/// What Moonraker read from the header of a file on the printer: slicer,
+/// temperatures, and for most slicers the grams and colour of every slot.
+/// Used when the job's file is not in the library, which is the usual case
+/// for anything sent straight from a slicer.
+#[tauri::command]
+async fn pv_printer_meta(addr: String, flavour: String, filename: String) -> Result<serde_json::Value, String> {
+    if flavour == "octoprint" {
+        return Ok(serde_json::Value::Null);
+    }
+    moonraker_get(&addr, "/server/files/metadata", &[("filename", filename)]).await
+}
+
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 /// Ask the release manifest whether a newer signed build exists, and offer it.
@@ -1262,6 +1312,8 @@ pub fn run() {
             pv_printer_probe,
             pv_printer_send,
             pv_printer_status,
+            pv_printer_history,
+            pv_printer_meta,
             pv_extract,
             pv_share,
             pv_remove_dir,

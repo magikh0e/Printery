@@ -589,6 +589,8 @@ const U = {
   id(p){ return (p||'') + Date.now().toString(36) + Math.random().toString(36).slice(2,8); },
   esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); },
   attr(s){ return U.esc(s).replace(/`/g,'&#96;'); },
+  // the local calendar day of a timestamp, the same shape as today()
+  dayOf(t){ const d=new Date(t); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); },
   today(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); },
   bytes(n){ if(n==null) return '–'; if(n<1024) return n+' B';
     const u=['KB','MB','GB','TB']; let i=-1; do{ n/=1024; i++; }while(n>=1024 && i<3);
@@ -2412,6 +2414,12 @@ const DesktopFS = Object.assign({}, FSCommon, {
   probePrinter(addr, apiKey){ return DesktopFS._call('pv_printer_probe', {addr, apiKey: apiKey||null}); },
   printerStatus(p){
     return DesktopFS._call('pv_printer_status', {addr: p.addr, flavour: p.flavour||'moonraker', apiKey: p.apiKey||null});
+  },
+  printerHistory(p, since){
+    return DesktopFS._call('pv_printer_history', {addr: p.addr, flavour: p.flavour||'moonraker', since});
+  },
+  printerMeta(p, filename){
+    return DesktopFS._call('pv_printer_meta', {addr: p.addr, flavour: p.flavour||'moonraker', filename});
   },
   sendToPrinter(rootId, path, p, start){
     return DesktopFS._call('pv_printer_send', {
@@ -6317,6 +6325,8 @@ const Monitor = {
   _job: {},           // printerId -> what we think is running
   _logged: {},        // printerId -> this run is already in the print log
   _busy: false,       // a poll is in flight; see tick()
+  _at: {},            // printerId -> when its last status was read
+  _n: 0,              // polls so far, to space out the history check
 
   start(){
     if(!FS.printerStatus) return;                 // browser build
@@ -6338,11 +6348,18 @@ const Monitor = {
   async _tick(){
     const printers = Store.printers.filter(p=>p.addr);
     if(!printers.length) return Monitor.stop();
+    /* The printer's own history first, on the first poll and every five
+       minutes after. First, because a job that ended while the window was
+       asleep is then already logged, with the printer's final numbers, by the
+       time the loop below sees it has stopped. */
+    if(Monitor._n++ % 15 === 0) await Monitor.catchUp(printers);
     for(const p of printers){
       let st;
       try{ st = await FS.printerStatus(p); }catch(e){ continue; }
       const was = Monitor.state[p.id];
+      if(was) was.at = Monitor._at[p.id];
       Monitor.state[p.id] = st;
+      Monitor._at[p.id] = Date.now();
       if(st.state === 'printing' || st.state === 'paused'){
         Monitor._job[p.id] = {filename: st.filename, elapsed: st.elapsed_s, filament: st.filament_mm};
         // something is running, so whatever was last written down is history
@@ -6443,23 +6460,130 @@ const Monitor = {
        only fires on a printing to stopped transition, and a fresh window has
        nothing to have seen printing. */
     if(Monitor._logged[printer.id]) return;
+    /* The one other way to log a run twice: the window slept through the end
+       of a job, the history check on waking logged it, and now this sees the
+       same job as having just stopped. A run of that file from the history,
+       ending after the last time this saw it printing, is that run. */
+    const since = ((was.at || Date.now()) / 1000) - 60, stem = U.stem(U.base(name)).toLowerCase();
+    if(Store.prints.some(x=>x.jobId && x.printer === printer.name && (x.endedAt||0) / 1000 >= since &&
+                            U.stem(U.base(x.jobFile||'')).toLowerCase() === stem)){
+      Monitor._logged[printer.id] = true; delete Monitor._job[printer.id]; return;
+    }
     const cancelled = now.state === 'cancelled' || now.state === 'error';
-    const elapsed = Math.max(was.elapsed_s || 0, job.elapsed || 0);
-    const mm = Math.max(was.filament_mm || 0, job.filament || 0);
+    const r = await Monitor.record(printer, {
+      name, cancelled, why: now.state, message: now.message || '',
+      elapsed: Math.max(was.elapsed_s || 0, job.elapsed || 0),
+      mm: Math.max(was.filament_mm || 0, job.filament || 0),
+      endedAt: Date.now()
+    });
+    Monitor._logged[printer.id] = true;
+    delete Monitor._job[printer.id];
+    UI.render();
+    Toast.ok((cancelled ? 'Logged a stopped print' : 'Logged '+r.label)+
+      ' on '+printer.name+(r.total ? ', '+r.total+'g' : '')+(r.off ? ' off '+r.off : '')+
+      (r.qrow && !cancelled ? (r.qrow.status === 'done' ? ', and took it off the queue'
+                                                        : ', '+r.qrow.doneQty+' of '+r.qrow.qty+' done') : ''));
+  },
 
+  /* Catching up from the printer's own job history.
+
+     Watching only works while Printery is open. A print that starts and
+     finishes while it is closed, or while the computer sleeps, was never
+     logged and its filament never came off a spool. Moonraker keeps a
+     history of every job, so on the first poll, and every few minutes after,
+     anything that ended since the last look is logged the same way a watched
+     print is. OctoPrint keeps no history and is left as it was. */
+  async catchUp(printers){
+    if(!FS.printerHistory) return;
+    let n = 0, g = 0;
+    for(const p of printers.filter(p=>(p.flavour || 'moonraker') === 'moonraker')){
+      /* Where to start. A printer that has never been caught up starts from
+         the last print it logged by itself, so a first run after updating
+         picks up what was missed since, and from now for a printer that has
+         logged nothing, so a year of history does not land in the log at
+         once. Never more than 30 days back either way. */
+      const now = Date.now() / 1000;
+      if(!p.histSince){
+        const last = Math.max(0, ...Store.prints.filter(x=>x.auto && x.printer === p.name).map(x=>(x.endedAt || x.loggedAt || 0) / 1000));
+        p.histSince = last ? Math.max(last, now - 30*86400) : now;
+        await Store.put('printers', p);
+      }
+      let jobs;
+      // asked from three days earlier, so a long print that started before
+      // the last look still comes back; anything that ended before it is skipped
+      try{ jobs = await FS.printerHistory(p, p.histSince - 3*86400); }catch(e){ continue; }
+      if(!Array.isArray(jobs)) continue;
+      let upto = p.histSince;
+      for(const j of jobs){
+        if(!j || !j.end_time || j.status === 'in_progress' || j.end_time <= p.histSince) continue;
+        upto = Math.max(upto, j.end_time);
+        if(Monitor.seen(p, j)) continue;
+        // a job cancelled while it was still heating is not a print
+        if((j.filament_used || 0) < 10 && (j.print_duration || 0) < 60) continue;
+        const r = await Monitor.record(p, {
+          name: j.filename || '', cancelled: j.status !== 'completed', why: String(j.status || '').replace(/_/g, ' '),
+          message: '', elapsed: j.print_duration || 0, mm: j.filament_used || 0,
+          endedAt: Math.round(j.end_time * 1000), jobId: j.job_id || '',
+          meta: j.metadata && Object.keys(j.metadata).length ? j.metadata : null, late: true
+        });
+        n++; g += r.total || 0;
+      }
+      if(upto > p.histSince){ p.histSince = upto; await Store.put('printers', p); }
+    }
+    if(n){
+      UI.render();
+      Toast.ok('Logged '+(n === 1 ? 'a print' : n+' prints')+' that ran while Printery was closed'+(g ? ', '+Math.round(g)+'g in all' : ''));
+    }
+  },
+  // already in the log: by the printer's job id, or a watched run of the same
+  // file on the same printer logged within three minutes of it ending; the
+  // watcher logs within one poll, so that is room to spare without letting
+  // two short runs of the same file be taken for each other
+  seen(p, j){
+    const stem = U.stem(U.base(j.filename || '')).toLowerCase();
+    return Store.prints.some(x=>(j.job_id && x.jobId === j.job_id) ||
+      (x.auto && x.printer === p.name && U.stem(U.base(x.jobFile || '')).toLowerCase() === stem &&
+       Math.abs((x.endedAt || x.loggedAt || 0) / 1000 - j.end_time) < 180));
+  },
+
+  /* What Moonraker read from a file's header, in the shape the gcode scan
+     uses. Per-slot lists come back as arrays from some versions and as a
+     JSON string or a semicolon list from others. */
+  fromMeta(m){
+    if(!m || typeof m !== 'object') return null;
+    const list = v=>{
+      if(Array.isArray(v)) return v;
+      if(typeof v !== 'string' || !v) return [];
+      if(v.charAt(0) === '['){ try{ const a = JSON.parse(v); if(Array.isArray(a)) return a; }catch(e){} }
+      return v.split(';').map(s=>s.trim());
+    };
+    const w = list(m.filament_weights).map(Number), col = list(m.filament_colors),
+          typ = list(m.filament_type), nam = list(m.filament_name), tmp = list(m.filament_temps).map(Number);
+    let slots = w.map((g, i)=>({slot: i + 1, grams: Math.round((g || 0) * 10) / 10,
+      color: /^#[0-9a-f]{6}/i.test(String(col[i] || '')) ? String(col[i]).slice(0, 7) : '',
+      material: typ[i] || (typ.length === 1 ? typ[0] : '')})).filter(s=>s.grams >= 0.1);
+    const ui = slots.length ? slots.reduce((b, s)=>s.grams > b.grams ? s : b).slot - 1 : 0;
+    if(slots.length < 2) slots = null;
+    const set = {};
+    if(nam[ui] || nam[0]) set.filProfile = nam[ui] || nam[0];
+    const nt = tmp[ui] || m.first_layer_extr_temp; if(nt) set.nozzleT = Math.round(nt);
+    if(m.first_layer_bed_temp) set.bedT = Math.round(m.first_layer_bed_temp);
+    if(m.layer_height) set.layerH = m.layer_height;
+    if(m.slicer) set.slicer = m.slicer + (m.slicer_version ? ' ' + m.slicer_version : '');
+    return {slots, set: Prints.settingsOf(set), material: typ[ui] || typ[0] || ''};
+  },
+
+  /* Write one finished run into the log and take it off the spools. Both the
+     watcher and the history catch-up come through here, so a print logs the
+     same way whichever of them saw it end. */
+  async record(printer, job){
+    const name = job.name, cancelled = job.cancelled, elapsed = job.elapsed, mm = job.mm;
     const base = U.base(name);
 
     /* If this app sent the job, the queue row that sent it knows more about it
        than the printer does: which model, and which spool you meant to use.
        Worth asking before falling back to guessing at either. */
     const qrow = Queue.forJob(printer.name, base);
-
-    // the spool is found first, because its material sets the density
-    // a spool that names this printer wins over one that names none
-    const spool = (qrow && qrow.filamentId ? Store.filament(qrow.filamentId) : null) ||
-                  Store.filaments.find(f=>f.inUse && f.printer === printer.name) ||
-                  Store.filaments.find(f=>f.inUse && !f.printer);
-    const grams = Monitor.grams(mm, spool && spool.material);
 
     // Match the job back to a model. The filename is all the printer knows,
     // so try it exactly first, then fall back to the words in it.
@@ -6470,11 +6594,34 @@ const Monitor = {
     const guessed = file || queued ? null : Monitor.guessModel(base);
     const model = file ? Store.model(file.modelId) : (queued || guessed);
 
+    /* A file sent straight from a slicer is usually not in the library at
+       all, so there is no gcode here to read the colours and settings from.
+       The printer read the same header when the file arrived, so ask it. */
+    let pm = null;
+    if(!file){
+      let meta = job.meta;
+      if(!meta && FS.printerMeta) try{ meta = await FS.printerMeta(printer, name); }catch(e){}
+      pm = Monitor.fromMeta(meta);
+    }
+
+    /* The spool, because its material sets the density. The queue row's
+       choice first; then a spool marked loaded in this printer, one of the
+       material the file was sliced for if there is one, so a PETG job on a
+       printer with PLA loaded as well does not come off the PLA; then a
+       loaded spool that names no printer. */
+    const want = String((file && file.g && file.g.material) || (pm && pm.material) || '').toLowerCase();
+    const fits = f=>{ const m = (f.material || '').toLowerCase(); return !want || !m || m === want || m.indexOf(want) === 0 || want.indexOf(m) === 0; };
+    const here = Store.filaments.filter(f=>f.inUse && !f.archived && f.printer === printer.name);
+    const spool = (qrow && qrow.filamentId ? Store.filament(qrow.filamentId) : null) ||
+                  here.find(fits) || here[0] ||
+                  Store.filaments.find(f=>f.inUse && !f.archived && !f.printer);
+    const grams = Monitor.grams(mm, spool && spool.material);
+
     /* More than one colour in the file: a row per slot, each on the spool
        most likely loaded in it, with the queue row's spool (if it named one)
        on the colour used most. If no slot matches any spool it is logged the
        one-spool way below, as it always was. */
-    const slots = (file && file.g && file.g.slots) || (!file && model && model.est && model.est.slots) || null;
+    const slots = file ? (file.g && file.g.slots) : ((pm && pm.slots) || (model && model.est && model.est.slots) || null);
     let uses = null;
     if(slots && slots.length > 1 && mm){
       const loaded = new Set(Store.filaments.filter(f=>f.inUse && !f.archived && (!f.printer || f.printer === printer.name)).map(f=>f.id));
@@ -6486,23 +6633,27 @@ const Monitor = {
 
     const rec = {
       id: U.id('pt'), modelId: model ? model.id : '', modelName: model ? model.name : U.titleize(U.stem(base)),
-      date: U.today(), result: cancelled ? 'fail' : 'success',
+      date: U.dayOf(job.endedAt), result: cancelled ? 'fail' : 'success',
       printer: printer.name, grams: total || null,
       timeMin: elapsed ? Math.round(elapsed/60) : null,
       jobFile: name,   // what the printer called it, so the same job is not logged twice
-      set: (file && Prints.settingsOf(file.g)) || (model ? Prints.settingsFor(model.id) : null),
+      set: (file && Prints.settingsOf(file.g)) || (pm && pm.set) || (model ? Prints.settingsFor(model.id) : null),
       loggedAt: Date.now(),   // paired with jobFile to spot a repeated tick
-      material: '', notes: (cancelled ? 'Stopped early ('+now.state+')' : 'Logged automatically from '+printer.name)+
+      endedAt: job.endedAt,
+      material: (pm && pm.material) || '', notes: (cancelled ? 'Stopped early ('+job.why+')' : 'Logged automatically from '+printer.name)+
+        (job.late ? ', from its history because Printery was closed when it finished' : '')+
         (guessed ? ', matched to this model by name' : '')+
         (queued ? ', started from the queue' : '')+
         (uses ? ', split across the colours by the sliced file'+
           (loose.length ? ' (no spool matched slot '+loose.map(u=>u.slot).join(', ')+')' : '') : '')+
-        (now.message ? ': '+now.message : ''),
+        (job.message ? ': '+job.message : ''),
       auto: true
     };
+    if(job.jobId) rec.jobId = job.jobId;
+    if(!rec.set) delete rec.set;
     await Store.put('prints', rec);
 
-    let spools = 0;
+    let spools = 0, off = '';
     if(uses){
       // each spool loses its own share
       for(const u of uses){
@@ -6516,6 +6667,7 @@ const Monitor = {
       rec.uses = uses; rec.filamentId = main.filamentId;
       rec.material = (Store.filament(main.filamentId) || {}).material || '';
       await Store.put('prints', rec);
+      if(spools) off = spools === 1 ? 'one spool' : spools+' spools';
     }
     // take it off the spool if one is marked in use
     else if(spool && grams){
@@ -6524,6 +6676,7 @@ const Monitor = {
       rec.filamentId = spool.id; rec.material = spool.material || '';
       await Store.put('filaments', spool);
       await Store.put('prints', rec);
+      off = spool.brand+' '+spool.material;
     }
     /* Close the row that started this. Anything the app sent, watched and
        logged by itself should not then need you to go and tick it off.
@@ -6543,15 +6696,7 @@ const Monitor = {
       }
       await Store.put('queue', qrow);
     }
-
-    Monitor._logged[printer.id] = true;
-    delete Monitor._job[printer.id];
-    UI.render();
-    Toast.ok((cancelled ? 'Logged a stopped print' : 'Logged '+(model ? model.name : U.titleize(U.stem(base))))+
-      ' on '+printer.name+(total ? ', '+total+'g' : '')+
-      (uses ? (spools ? ' off '+(spools === 1 ? 'one spool' : spools+' spools') : '') : (spool && grams ? ' off '+spool.brand+' '+spool.material : ''))+
-      (qrow && !cancelled ? (qrow.status === 'done' ? ', and took it off the queue'
-                                                    : ', '+qrow.doneQty+' of '+qrow.qty+' done') : ''));
+    return {rec, total, off, qrow, label: model ? model.name : U.titleize(U.stem(base))};
   },
 
   /* A single line at the top of the window while something is running. */
