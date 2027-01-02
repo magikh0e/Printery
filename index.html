@@ -185,6 +185,12 @@ button.hide-lg{display:none}
 .f input:focus,.f select:focus,.f textarea:focus{border-color:var(--acc);background:var(--bg)}
 .f textarea{resize:vertical;min-height:70px;font-family:inherit}
 .f .hint{font-size:12.5px;color:var(--dim2);margin-top:4px;max-width:72ch}
+/* Common spool sizes under the net weight field. */
+.wpick{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.wpick button{background:var(--bg3);border:1px solid var(--line);border-radius:999px;padding:2px 9px;
+  font:500 12px var(--mono);color:var(--dim);cursor:pointer}
+.wpick button:hover{color:var(--txt);border-color:var(--line2)}
+.wpick button[aria-pressed=true]{color:var(--acc-tx);border-color:var(--acc)}
 .fr{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 .fr3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 12px}
 input[type=color]{padding:2px;height:36px;cursor:pointer}
@@ -493,6 +499,7 @@ html[data-theme=light] .ext.img{color:#7d4fc4}
   .pv-si,.pv-tab,.b,.seg button,.tbdrop button{min-height:44px}
   .b.ico{min-width:44px}
   .b.sm{min-height:40px}
+  .wpick button{min-height:36px;padding:2px 12px}
 }
 /* The model dialog's actions stay reachable on a phone instead of sitting a
    screen and a half down. */
@@ -5107,7 +5114,11 @@ const Filament = {
       '</div>'+
       '<div class="fr3">'+
         '<div class="f"><label>Spool net weight (g)</label><input type="number" id="fWeight" value="'+U.attr(f?f.spoolWeightG:1000)+'" '+
-          'data-prev="'+U.attr(f?f.spoolWeightG:1000)+'" oninput="PV.Filament.followWeight(this)"></div>'+
+          'data-prev="'+U.attr(f?f.spoolWeightG:1000)+'" oninput="PV.Filament.followWeight(this)">'+
+          '<div class="wpick" role="group" aria-label="Common spool sizes">'+
+          Filament.SIZES.map(([g,t])=>'<button type="button" data-g="'+g+'" aria-pressed="'+
+            (String(f?f.spoolWeightG:1000) === String(g))+'" onclick="PV.Filament.pickWeight('+g+')">'+t+'</button>').join('')+
+          '</div></div>'+
         '<div class="f"><label>Remaining (g)</label><input type="number" id="fRem" value="'+U.attr(f?f.remainingG:1000)+'"></div>'+
         '<div class="f"><label>Cost per kg</label><input type="number" step="0.01" id="fCost" value="'+U.attr(f?f.costPerKg:'')+'" placeholder="24.99"></div>'+
       '</div>'+
@@ -5135,6 +5146,15 @@ const Filament = {
     const rem = document.getElementById('fRem');
     if(rem && rem.value === w.dataset.prev) rem.value = w.value;
     w.dataset.prev = w.value;
+    document.querySelectorAll('.wpick button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.g === w.value)));
+  },
+  // Net weights spools are actually sold in.
+  SIZES: [[250,'250 g'],[500,'500 g'],[1000,'1 kg'],[2000,'2 kg'],[3000,'3 kg']],
+  // Goes through the input event so Remaining follows and the dialog knows
+  // something was changed.
+  pickWeight(g){
+    const w = document.getElementById('fWeight'); if(!w) return;
+    w.value = g; w.dispatchEvent(new Event('input', {bubbles:true}));
   },
   async save(id){
     const f = Object.assign({id: id || U.id('f')}, (id?Store.filament(id):null) || {}, {
