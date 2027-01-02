@@ -5830,6 +5830,7 @@ const Cost = {
             U.esc(f.brand+' '+f.material+(f.colorName?' '+f.colorName:''))+'</option>').join('')+
           '</select></div>'+
       '</div>'+
+      '<div id="cUses"></div>'+
       '<div class="fr">'+
         '<div class="f"><label>Grams each</label>'+
           '<input type="number" id="cG" min="0" step="0.1" value="'+U.attr(est.grams != null ? est.grams : '')+'" '+
@@ -5839,7 +5840,7 @@ const Cost = {
           'placeholder="from the gcode" oninput="PV.Cost.recalc()"></div>'+
       '</div>'+
       '<div class="fr">'+
-        '<div class="f"><label>Cost per kg</label>'+
+        '<div class="f"><label id="cKgL">Cost per kg</label>'+
           '<input type="number" id="cKg" min="0" step="0.01" oninput="PV.Cost.recalc()"></div>'+
         '<div class="f"><label>Running cost per hour</label>'+
           '<input type="number" id="cHr" min="0" step="0.01" value="'+U.attr(Store.settings.costPerHour||0)+'" '+
@@ -5852,12 +5853,97 @@ const Cost = {
       '<div class="sp"></div><button class="b" onclick="PV.Modal.back()">Close</button>');
 
     Cost.onFil();
+    // A multi-colour model starts with a row per colour, each on the spool
+    // that most likely matches it, the same guess the print log makes.
+    Cost.setSplit(est.slots && est.slots.length > 1 ? Prints.guessSlots(est.slots) : null);
   },
 
   onFil(){
+    if(Cost.split()) return Cost.recalc();
     const f = Store.filament(Modal.val('cFil'));
     const kg = document.getElementById('cKg');
     if(kg) kg.value = f && f.costPerKg != null ? f.costPerKg : '';
+    Cost.recalc();
+  },
+
+  /* More than one spool. Each row is a colour with its own spool and grams,
+     priced at that spool's cost per kg. The single price box stays for rows
+     on a spool with no price, or on no spool at all. */
+  split(){ return !!document.querySelector('#cUses .urow'); },
+  row(u){
+    const f = u.filamentId ? Store.filament(u.filamentId) : null;
+    const col = u.color || (f && f.colorHex) || '';
+    const lab = u.slot ? 'Slot '+u.slot+(u.material ? ' · '+u.material : '') : 'Spool';
+    return '<div class="urow"'+(u.color ? ' data-col="'+U.attr(u.color)+'"' : '')+'>'+
+      '<span class="sw" style="background:'+U.attr(col || 'transparent')+(col ? '' : ';border:1px dashed var(--line2)')+'"></span>'+
+      '<span class="ulab">'+U.esc(lab)+'</span>'+
+      '<select class="uFil" aria-label="Spool for '+U.attr(lab)+'" onchange="PV.Cost.syncRow(this)"><option value="">Not from a spool</option>'+
+        Prints.spoolOpts(u.filamentId)+'</select>'+
+      '<input type="number" step="0.1" min="0" class="uG" aria-label="Grams each for '+U.attr(lab)+'" value="'+U.attr(u.grams != null ? u.grams : '')+'" oninput="PV.Cost.sync()">'+
+      '<span class="ug">g</span>'+
+      '<button type="button" class="b g sm ico" aria-label="Remove this row" title="Remove" onclick="PV.Cost.dropRow(this)">'+I.x+'</button>'+
+    '</div>';
+  },
+  setSplit(rows){
+    const box = document.getElementById('cUses'); if(!box) return;
+    const on = !!(rows && rows.length > 1);
+    const fil = document.getElementById('cFil'), g = document.getElementById('cG');
+    const kgL = document.getElementById('cKgL');
+    if(fil) fil.disabled = on;
+    if(g) g.readOnly = on;
+    if(kgL) kgL.textContent = on ? 'Cost per kg, for a spool with no price' : 'Cost per kg';
+    box.innerHTML = on
+      ? '<div class="f"><div class="uses">'+rows.map(Cost.row).join('')+'</div>'+
+        '<div class="hint">Grams for one copy. Each spool is priced at its own cost per kg.</div>'+
+        '<button type="button" class="b g sm" onclick="PV.Cost.addRow()">'+I.plus+' Add a spool</button></div>'
+      : '<button type="button" class="b g sm" style="margin:-4px 0 10px" onclick="PV.Cost.splitUp()">More than one colour?</button>';
+    if(on){
+      const kg = document.getElementById('cKg'); if(kg) kg.value = '';
+      Cost.sync();
+    } else Cost.onFil();
+  },
+  splitUp(){
+    Cost.setSplit([{filamentId: Modal.val('cFil'), grams: Modal.num('cG')}, {filamentId:'', grams:null}]);
+    const g = document.querySelectorAll('#cUses .uFil'); if(g[1]) g[1].focus();
+  },
+  addRow(){
+    const list = document.querySelector('#cUses .uses'); if(!list) return;
+    list.insertAdjacentHTML('beforeend', Cost.row({filamentId:'', grams:null}));
+    list.lastElementChild.querySelector('select').focus();
+  },
+  dropRow(btn){
+    btn.closest('.urow').remove();
+    const rows = Cost.rows();
+    if(rows.length > 1) return Cost.sync();
+    const r = rows[0] || {filamentId:'', grams:null};
+    Cost.setSplit(null);
+    document.getElementById('cFil').value = r.filamentId || '';
+    document.getElementById('cG').value = r.grams != null ? r.grams : '';
+    Cost.onFil();
+  },
+  // a row with no colour from the slicer takes its spool's swatch
+  syncRow(sel){
+    const el = sel.closest('.urow'), f = Store.filament(sel.value);
+    if(!el.dataset.col){
+      const sw = el.querySelector('.sw');
+      sw.style.background = f && f.colorHex ? f.colorHex : 'transparent';
+      sw.style.border = f && f.colorHex ? '' : '1px dashed var(--line2)';
+    }
+    Cost.sync();
+  },
+  rows(){
+    return Array.from(document.querySelectorAll('#cUses .urow')).map(el=>{
+      const g = parseFloat(el.querySelector('.uG').value);
+      return {filamentId: el.querySelector('.uFil').value, grams: isFinite(g) ? g : 0, color: el.dataset.col || ''};
+    });
+  },
+  // the totals above follow the rows: grams add up, the main spool is the biggest
+  sync(){
+    const rows = Cost.rows();
+    const total = rows.reduce((s,r)=>s + r.grams, 0);
+    const g = document.getElementById('cG'); if(g) g.value = total ? Math.round(total * 10) / 10 : '';
+    const main = U.sortBy(rows.filter(r=>r.filamentId), r=>r.grams, 'desc')[0];
+    const fil = document.getElementById('cFil'); if(fil) fil.value = main ? main.filamentId : '';
     Cost.recalc();
   },
 
@@ -5866,11 +5952,25 @@ const Cost = {
     const qty = Math.max(1, Math.round(Modal.num('cQty') || 1));
     const g = Modal.num('cG'), t = Modal.num('cT');
     const perKg = Modal.num('cKg'), perHr = Modal.num('cHr');
-    const f = Store.filament(Modal.val('cFil'));
+    const split = Cost.split();
 
-    const gTotal = (g || 0) * qty;
+    // one line per spool, or the single spool as a line of its own
+    const lines = split
+      ? Cost.rows().filter(r=>r.grams)
+      : [{filamentId: Modal.val('cFil'), grams: g || 0}];
+    let unpriced = false;
+    lines.forEach(l=>{
+      const f = l.filamentId ? Store.filament(l.filamentId) : null;
+      const kg = split && f && f.costPerKg ? f.costPerKg : perKg;
+      if(!kg && l.grams) unpriced = true;
+      l.f = f;
+      l.total = l.grams * qty;
+      l.cost = kg ? l.total / 1000 * kg : 0;
+    });
+
+    const gTotal = lines.reduce((s,l)=>s + l.total, 0);
     const tTotal = (t || 0) * qty;
-    const fCost = perKg ? gTotal / 1000 * perKg : 0;
+    const fCost = lines.reduce((s,l)=>s + l.cost, 0);
     const mCost = perHr ? tTotal / 60 * perHr : 0;
     const total = fCost + mCost;
 
@@ -5880,25 +5980,44 @@ const Cost = {
         '<b>'+val+'</b>'+
         (note ? '<span class="z" style="color:var(--dim2)">'+note+'</span>' : '')+
       '</div>';
+    const name = f=>f ? f.brand+' '+f.material+(f.colorName ? ' '+f.colorName : '') : 'not from a spool';
 
-    let h = row('Filament', U.money(fCost), U.num(gTotal,1)+' g'+(perKg?'':' (no price set)'))+
-            row('Machine time', U.money(mCost), U.dur(tTotal))+
-            '<hr style="margin:8px 0">'+
-            row('Total', '<span style="font-size:1.25rem">'+U.money(total)+'</span>',
-                qty > 1 ? U.money(total/qty)+' each' : '');
+    let h = row('Filament', U.money(fCost), U.num(gTotal,1)+' g'+(unpriced ? ' (no price set'+(split ? ' for some of it' : '')+')' : ''));
+    if(split && lines.length > 1) h += lines.map(l=>
+      '<div style="display:flex;gap:8px;align-items:baseline;padding:2px 0 2px 140px;font-size:12.5px;color:var(--dim)">'+
+        '<span class="sw" style="width:10px;height:10px;border-radius:3px;display:inline-block;box-shadow:inset 0 0 0 1px var(--line2);background:'+U.attr(l.color || (l.f && l.f.colorHex) || 'transparent')+'"></span>'+
+        '<span>'+U.esc(name(l.f))+'</span>'+
+        '<span class="z" style="color:var(--dim2)">'+U.num(l.total,1)+' g, '+U.money(l.cost)+'</span>'+
+      '</div>').join('');
+    h += row('Machine time', U.money(mCost), U.dur(tTotal))+
+         '<hr style="margin:8px 0">'+
+         row('Total', '<span style="font-size:1.25rem">'+U.money(total)+'</span>',
+             qty > 1 ? U.money(total/qty)+' each' : '');
 
     /* The question people actually mean by "can I print ten of these" is
-       usually whether there is enough on the spool, not what it costs. */
-    if(f && gTotal){
-      const left = f.remainingG || 0;
-      const short = gTotal - left;
-      h += '<div class="note'+(short > 0 ? ' bad' : '')+'" style="margin-top:12px"><p>'+
-        (short > 0
-          ? 'That needs <b>'+U.num(gTotal,0)+' g</b> and <b>'+U.esc(f.brand+' '+f.material)+'</b> has '+
-            U.num(left,0)+' g left. <b>'+U.num(short,0)+' g short</b>, about '+
-            Math.floor(left / (g||1))+' of them from this spool.'
-          : 'Enough on the spool: '+U.num(left,0)+' g left, this needs '+U.num(gTotal,0)+' g.')+
-        '</p></div>';
+       usually whether there is enough on the spool, not what it costs. Two
+       rows on the same spool count against it together. */
+    const need = {};
+    lines.forEach(l=>{ if(l.f && l.grams){ const n = need[l.f.id] || (need[l.f.id] = {f: l.f, each: 0}); n.each += l.grams; } });
+    const spools = Object.values(need);
+    if(spools.length){
+      const short = spools.filter(n=>n.each * qty > (n.f.remainingG || 0));
+      const runs = Math.min.apply(null, spools.map(n=>Math.floor((n.f.remainingG || 0) / n.each)));
+      let msg;
+      if(spools.length === 1){
+        const n = spools[0], left = n.f.remainingG || 0, want = n.each * qty;
+        msg = short.length
+          ? 'That needs <b>'+U.num(want,0)+' g</b> and <b>'+U.esc(n.f.brand+' '+n.f.material)+'</b> has '+
+            U.num(left,0)+' g left. <b>'+U.num(want - left,0)+' g short</b>, about '+runs+' of them from this spool.'
+          : 'Enough on the spool: '+U.num(left,0)+' g left, this needs '+U.num(want,0)+' g.';
+      } else {
+        msg = short.length
+          ? short.map(n=>'<b>'+U.esc(name(n.f))+'</b> has '+U.num(n.f.remainingG || 0,0)+' g left and this needs '+
+              U.num(n.each * qty,0)+' g, <b>'+U.num(n.each * qty - (n.f.remainingG || 0),0)+' g short</b>.').join('<br>')+
+            '<br>What is on them now covers '+runs+' of them.'
+          : 'Enough on '+(spools.length === 2 ? 'both spools' : 'all '+spools.length+' spools')+' for '+(qty > 1 ? 'all '+qty+'.' : 'this.');
+      }
+      h += '<div class="note'+(short.length ? ' bad' : '')+'" style="margin-top:12px"><p>'+msg+'</p></div>';
     }
     out.innerHTML = h;
   }
