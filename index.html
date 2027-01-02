@@ -1225,7 +1225,7 @@ function kindOf(ext){ return EXT_KIND[ext] || 'other'; }
 /* Bumped whenever the scanner learns to extract something new from a file.
    Records stamped with an older value get re-read on the next scan, so an app
    update does not silently skip files that were already indexed. */
-const META_V = 3;
+const META_V = 4;   // 4: filament profile, flow, pressure advance, retraction, plate
 function isPrintable(ext){ const k=kindOf(ext); return k==='mesh'||k==='gcode'||k==='cad'; }
 
 /* Folder names that are containers or variants, not model names of their own */
@@ -1637,6 +1637,56 @@ function pvWorkerMain(){
     g.profile  = pick(/;\s*print_settings_id\s*=\s*([^\n]+)/i);
     g.nozzleT  = pick(/;\s*(?:temperature|nozzle_temperature)\s*=\s*(\d+)/i, f);
     g.bedT     = pick(/;\s*(?:bed_temperature|hot_plate_temp)\s*=\s*(\d+)/i, f);
+
+    /* Which filament the print used. A printer with several slots (a CFS, an
+       AMS, an MMU) gets every per-filament setting written as a list with one
+       value per slot, used or not, so the first value can belong to a spool
+       the print never touched. The slot that used the most grams is the one
+       this print is about; grams and length become the total over all slots. */
+    const listOf = re=>{ const m = text.match(re); return m ? m[1].split(/[,;]/).map(s=>s.trim().replace(/^"+|"+$/g,'')) : null; };
+    let ui = 0;
+    const gl = listOf(/;\s*filament used \[g\]\s*=\s*([^\n]+)/i);
+    if(gl && gl.length > 1){
+      const n = gl.map(x=>{ const v = parseFloat(x); return isFinite(v) ? v : 0; });
+      ui = n.indexOf(Math.max.apply(null, n));
+      g.grams = Math.round(n.reduce((s,x)=>s+x, 0) * 100) / 100;
+      const ml = listOf(/;\s*filament used \[mm\]\s*=\s*([^\n]+)/i);
+      if(ml && ml.length > 1) g.mm = ml.reduce((s,x)=>s + (parseFloat(x)||0), 0);
+    }
+    const at = (re, num)=>{
+      const l = listOf(re); if(!l || !l.length) return null;
+      const v = l[Math.min(ui, l.length-1)];
+      if(v == null || v === '' || v === 'nil') return null;
+      if(!num) return v;
+      const x = parseFloat(v); return isFinite(x) ? x : null;
+    };
+    if(ui > 0){
+      g.material = at(/;\s*filament_type\s*=\s*([^\n]+)/i) || g.material;
+      g.nozzleT = at(/;\s*nozzle_temperature\s*=\s*([^\n]+)/i, true) || g.nozzleT;
+    }
+    g.filProfile = at(/;\s*filament_settings_id\s*=\s*([^\n]+)/i);
+    // Orca, Bambu Studio and Creality Print keep a temperature per plate type
+    // and write which plate was chosen, so hot_plate_temp alone can be the
+    // temperature of a plate that was not on the printer.
+    g.plate = pick(/;\s*curr_bed_type\s*=\s*([^\n]+)/i);
+    if(g.plate){
+      const p = g.plate.toLowerCase();
+      const key = /textured/.test(p) ? 'textured_plate_temp' : /engineer/.test(p) ? 'eng_plate_temp'
+                : /supertack/.test(p) ? 'supertack_plate_temp' : /cool/.test(p) ? 'cool_plate_temp'
+                : /high temp|smooth/.test(p) ? 'hot_plate_temp' : null;
+      if(key) g.bedT = at(new RegExp(';\\s*'+key+'\\s*=\\s*([^\\n]+)', 'i'), true) || g.bedT;
+    }
+    g.flow = at(/;\s*filament_flow_ratio\s*=\s*([^\n]+)/i, true);
+    if(g.flow == null) g.flow = at(/;\s*extrusion_multiplier\s*=\s*([^\n]+)/i, true);
+    // pressure advance set in the slicer; when it is switched off there the
+    // printer's own value is used, and the number in the file means nothing
+    if(at(/;\s*enable_pressure_advance\s*=\s*([^\n]+)/i) !== '0') g.pa = at(/;\s*pressure_advance\s*=\s*([^\n]+)/i, true);
+    g.retract = at(/;\s*filament_retraction_length\s*=\s*([^\n]+)/i, true);
+    if(g.retract == null) g.retract = at(/;\s*filament_retract_length\s*=\s*([^\n]+)/i, true);   // PrusaSlicer
+    if(g.retract == null) g.retract = at(/;\s*retraction_length\s*=\s*([^\n]+)/i, true);
+    if(g.retract == null) g.retract = at(/;\s*retract_length\s*=\s*([^\n]+)/i, true);
+    g.maxVol = at(/;\s*filament_max_volumetric_speed\s*=\s*([^\n]+)/i, true);
+    for(const k of ['filProfile','plate','flow','pa','retract','maxVol']) if(g[k] == null) delete g[k];
 
     let t = null;
     // PrusaSlicer "; estimated printing time (normal mode) = 2h 22m 8s"
@@ -4988,6 +5038,10 @@ const Prints = {
       infill: Modal.num('pInfill'),
       notes: Modal.val('pNotes')
     });
+    // the slicer settings it was printed with, kept with the log so a later
+    // re-slice of the same model does not rewrite history
+    if(!old || !old.set || old.modelId !== modelId) p.set = Prints.settingsFor(modelId);
+    if(!p.set) delete p.set;
     // adjust spool balances
     if(old && old.filamentId){ const f = Store.filament(old.filamentId);
       if(f){ f.remainingG = (f.remainingG||0) + (old.grams||0); await Store.put('filaments', f); } }
@@ -5008,6 +5062,23 @@ const Prints = {
      printed with, otherwise the only active spool of the material the gcode
      names. Grams only come off a spool someone picks, and the default used
      to be none, so inventory drifted. */
+  /* What a print was sliced with, from the gcode. A print the printer
+     reported names its file; one logged by hand only names the model, so it
+     gets the model's newest sliced file, which is nearly always the one that
+     was printed. */
+  SET_KEYS: ['filProfile','nozzleT','bedT','plate','flow','pa','retract','maxVol','layerH','slicer'],
+  settingsOf(g){
+    if(!g) return null;
+    const s = {};
+    Prints.SET_KEYS.forEach(k=>{ if(g[k] != null && g[k] !== '') s[k] = g[k]; });
+    return (s.filProfile || s.nozzleT || s.flow != null) ? s : null;
+  },
+  settingsFor(modelId){
+    if(!modelId) return null;
+    const cands = Store.modelFiles(modelId).filter(f=>f.g && (f.kind === 'gcode' || f.ext === '3mf'));
+    for(const f of U.sortBy(cands, f=>f.mtime||0, 'desc')){ const s = Prints.settingsOf(f.g); if(s) return s; }
+    return null;
+  },
   guessSpool(m, est){
     if(!m) return '';
     const active = Store.filaments.filter(f=>!f.archived);
@@ -5072,8 +5143,15 @@ const Filament = {
     h += '<div class="tw"><table class="t"><thead><tr><th></th><th>Brand / material</th><th>Color</th>'+
       '<th style="min-width:160px">Remaining</th><th class="num">Grams</th><th class="num">$/kg</th><th class="num">Value</th>'+
       '<th class="num">Nozzle</th><th class="num">Bed</th><th></th></tr></thead><tbody>';
+    // worked out once per filament, not once per spool
+    const learnt = new Map();
+    const learnOf = f=>{ const k = Filament.key(f); if(!learnt.has(k)) learnt.set(k, Filament.learned(Filament.family(f))); return learnt.get(k); };
+    // a temperature you typed wins; otherwise show what worked, greyed
+    const temp = (typed, got, L)=>typed ? typed : got
+      ? '<span style="color:var(--dim2)" title="From '+L.best.rows.length+' good print'+(L.best.rows.length === 1 ? '' : 's')+'">'+got+'</span>' : '–';
     h += U.sortBy(list, f=>(f.archived?'z':'a')+(f.material||'')+(f.brand||''), 'asc').map(f=>{
       const pct = Filament.pct(f);
+      const L = learnOf(f), b = L.best;
       const cls = pct < 15 ? 'low' : pct < 35 ? 'mid' : '';
       return '<tr'+(f.archived?' style="opacity:.5"':'')+'>'+
         '<td><span class="sw" style="background:'+U.attr(f.colorHex||'#888')+'"></span></td>'+
@@ -5085,9 +5163,12 @@ const Filament = {
         '<td class="num">'+U.num(f.remainingG,0)+'</td>'+
         '<td class="num">'+(f.costPerKg?U.money(f.costPerKg):'–')+'</td>'+
         '<td class="num">'+U.money((f.remainingG||0)/1000*(f.costPerKg||0))+'</td>'+
-        '<td class="num">'+(f.tempNozzle||'–')+'</td>'+
-        '<td class="num">'+(f.tempBed||'–')+'</td>'+
-        '<td style="white-space:nowrap"><button class="b g sm ico" onclick="PV.Filament.use(\''+f.id+'\')" title="Adjust remaining">'+I.weight+'</button>'+
+        '<td class="num">'+temp(f.tempNozzle, b && b.s.nozzleT, L)+'</td>'+
+        '<td class="num">'+temp(f.tempBed, b && b.s.bedT, L)+'</td>'+
+        '<td style="white-space:nowrap">'+
+          (L.rows.length ? '<button class="b g sm ico" onclick="PV.Filament.worked(\''+f.id+'\')" title="What worked" aria-label="What worked with '+
+            U.attr(Filament.label(f))+'">'+I.check+'</button>' : '')+
+          '<button class="b g sm ico" onclick="PV.Filament.use(\''+f.id+'\')" title="Adjust remaining">'+I.weight+'</button>'+
           '<button class="b g sm ico" onclick="PV.Filament.edit(\''+f.id+'\')" title="Edit">'+I.edit+'</button></td>'+
       '</tr>';
     }).join('');
@@ -5098,20 +5179,169 @@ const Filament = {
   _arch:false,
   toggleArch(){ Filament._arch = !Filament._arch; UI.render(); },
   pct(f){ const w = f.spoolWeightG||1000; return U.clamp(Math.round((f.remainingG||0)/w*100), 0, 100); },
+  label(f){ return [f.brand, f.material, f.colorName].filter(Boolean).join(' ') || 'This spool'; },
+
+  /* A spool is one roll of a filament. What printing it teaches you belongs
+     to the filament, so the next roll of the same brand, material and colour
+     starts with everything the last one learned. A spool with neither a brand
+     nor a colour name has nothing to match on and keeps its own history. */
+  key(f){
+    const n = s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
+    if(!n(f.brand) && !n(f.colorName)) return 'id:'+f.id;
+    return [n(f.brand), n(f.material), n(f.colorName)].join('|');
+  },
+  family(f){ const k = Filament.key(f); return Store.filaments.filter(x=>x.id === f.id || Filament.key(x) === k); },
+
+  /* What worked, from the prints logged against a filament's spools. Good
+     prints are grouped by slicer profile and temperatures; the group used
+     most is the answer, and its other settings are whatever it used most
+     often. Failures are only listed where they differ from something that
+     worked, since a failure at settings that also succeeded says more about
+     the model or the day than about the filament. */
+  learned(spools){
+    const ids = new Set(spools.map(s=>s.id));
+    const prints = Store.prints.filter(p=>p.filamentId && ids.has(p.filamentId));
+    const rows = prints.map(p=>({p, s: p.set || Prints.settingsFor(p.modelId), own: !!p.set})).filter(x=>x.s);
+    const sig = s=>[s.filProfile||'', s.nozzleT||'', s.bedT||''].join('|');
+    const when = x=>+new Date(x.p.date) || 0;
+    const group = list=>{
+      const m = new Map();
+      list.forEach(x=>{ const k = sig(x.s); if(!m.has(k)) m.set(k, {k, rows:[], s:x.s}); m.get(k).rows.push(x); });
+      return U.sortBy(Array.from(m.values()), g=>g.rows.length * 1e13 + Math.max.apply(null, g.rows.map(when)), 'desc');
+    };
+    const ok = group(rows.filter(x=>x.p.result === 'success'));
+    const okKeys = new Set(ok.map(g=>g.k));
+    const bad = rows.filter(x=>x.p.result === 'fail');
+    const best = ok[0] || null;
+    if(best){
+      const mode = k=>{ const c = new Map(); best.rows.forEach(x=>{ const v = x.s[k]; if(v != null && v !== '') c.set(v, (c.get(v)||0) + 1); });
+        let bv = null, bn = 0; c.forEach((n,v)=>{ if(n > bn){ bn = n; bv = v; } }); return bv; };
+      best.s = {};
+      ['filProfile','nozzleT','bedT','plate','flow','pa','retract','maxVol','slicer'].forEach(k=>{ const v = mode(k); if(v != null) best.s[k] = v; });
+      best.layers = U.uniq(best.rows.map(x=>x.s.layerH).filter(Boolean)).sort((a,b)=>a-b);
+    }
+    return {prints, rows, ok, best,
+      badElse: group(bad.filter(x=>!okKeys.has(sig(x.s)))),
+      badSame: best ? bad.filter(x=>sig(x.s) === best.k).length : 0,
+      guessed: rows.some(x=>!x.own)};
+  },
+  temps(s){
+    if(!s.nozzleT && !s.bedT) return '';
+    return (s.nozzleT || '?') + '/' + (s.bedT || '?') + ' °C';
+  },
+  setText(s){
+    const t = Filament.temps(s);
+    return s.filProfile ? (t ? t+' on '+s.filProfile : s.filProfile) : (t || 'unknown settings');
+  },
+  times(n){ return n === 1 ? 'once' : n === 2 ? 'twice' : n+' times'; },
+  // One or two sentences for the spool dialog and the new-spool hint.
+  summary(L){
+    const b = L.best;
+    let h = b ? 'Worked '+Filament.times(b.rows.length)+' at <b>'+U.esc(Filament.setText(b.s))+'</b>'+
+      (b.s.flow != null ? ', flow '+U.esc(b.s.flow) : '')+'.' : 'Nothing has printed well on it yet.';
+    if(L.badElse.length) h += ' Failed at '+L.badElse.slice(0,2).map(g=>U.esc(Filament.setText(g.s))+
+      (g.rows.length > 1 ? ' ('+g.rows.length+')' : '')).join(' and ')+'.';
+    return h;
+  },
+
+  worked(id){
+    const f = Store.filament(id); if(!f) return;
+    const fam = Filament.family(f);
+    const L = Filament.learned(fam);
+    const b = L.best;
+    const h4 = t=>'<h4 style="font-size:13px;color:var(--dim);margin:16px 0 8px">'+t+'</h4>';
+    const li = g=>'<li>'+U.esc(Filament.setText(g.s))+' <span style="color:var(--dim2)">('+g.rows.length+')</span></li>';
+    const plural = (n, w)=>n+' '+w+(n === 1 ? '' : 's');
+    let h = '<p style="margin:0 0 4px;color:var(--dim)">From '+plural(L.rows.length, 'print')+
+      (fam.length > 1 ? ' across '+fam.length+' spools of this filament' : '')+'.</p>';
+    if(b){
+      const rows = [
+        ['Slicer profile', b.s.filProfile],
+        ['Nozzle', b.s.nozzleT && b.s.nozzleT+' °C'],
+        ['Bed', b.s.bedT && b.s.bedT+' °C'+(b.s.plate ? ', '+b.s.plate : '')],
+        ['Flow ratio', b.s.flow],
+        ['Pressure advance', b.s.pa],
+        ['Retraction', b.s.retract != null && b.s.retract+' mm'],
+        ['Max volumetric speed', b.s.maxVol && b.s.maxVol+' mm³/s'],
+        ['Layer heights', b.layers.length && b.layers.join(', ')+' mm'],
+        ['Slicer', b.s.slicer]
+      ].filter(r=>r[1] != null && r[1] !== false && r[1] !== '' && r[1] !== 0);
+      h += h4('Worked '+Filament.times(b.rows.length))+
+        '<dl class="kv">'+rows.map(r=>'<dt>'+r[0]+'</dt><dd>'+U.esc(String(r[1]))+'</dd>').join('')+'</dl>';
+      if(L.badSame) h += '<p style="font-size:12.5px;color:var(--dim2);margin:8px 0 0">'+
+        (L.badSame === 1 ? 'One failure' : L.badSame+' failures')+' used these same settings, so '+
+        (L.badSame === 1 ? 'that was' : 'those were')+' probably down to something else.</p>';
+    } else h += '<p>Nothing has printed well on it yet.</p>';
+    if(L.ok.length > 1) h += h4('Also worked')+'<ul style="margin:0;padding-left:18px;font-size:13px">'+L.ok.slice(1, 5).map(li).join('')+'</ul>';
+    if(L.badElse.length) h += h4('Failed with')+'<ul style="margin:0;padding-left:18px;font-size:13px">'+L.badElse.slice(0, 4).map(li).join('')+'</ul>';
+
+    const recent = U.sortBy(L.rows, x=>x.p.date, 'desc').slice(0, 10);
+    h += h4('Recent prints')+'<div class="tw"><table class="t"><thead><tr><th>Date</th><th>Model</th><th>Result</th><th>Settings</th><th class="num">Flow</th></tr></thead><tbody>'+
+      recent.map(x=>{ const r = RESULTS.find(r=>r[0] === x.p.result) || RESULTS[0];
+        return '<tr><td class="mono" style="white-space:nowrap;font-size:12px">'+U.date(x.p.date)+'</td>'+
+          '<td style="font-size:12.5px">'+U.esc(x.p.modelName || '')+'</td>'+
+          '<td><span class="bdg '+r[2]+'">'+r[1].split(' ')[0]+'</span></td>'+
+          '<td style="font-size:12.5px">'+U.esc(Filament.setText(x.s))+'</td>'+
+          '<td class="num">'+(x.s.flow != null ? U.esc(x.s.flow) : '–')+'</td></tr>'; }).join('')+
+      '</tbody></table></div>';
+    if(L.guessed) h += '<p style="font-size:12.5px;color:var(--dim2);margin:10px 0 0">Some of these were logged before Printery kept '+
+      'settings with each print, so they use the model\'s newest sliced file, which could be a later re-slice.</p>';
+
+    const canSave = b && (b.s.nozzleT || b.s.bedT) && (b.s.nozzleT !== f.tempNozzle || b.s.bedT !== f.tempBed);
+    Modal.open('What worked: '+Filament.label(f), h,
+      (canSave ? '<button class="b" onclick="PV.Filament.keepTemps(\''+f.id+'\')">Save '+U.esc(Filament.temps(b.s))+' to this spool</button>' : '')+
+      '<div class="sp"></div><button class="b p" onclick="PV.Modal.close()">Done</button>', 'wide');
+  },
+  async keepTemps(id){
+    const f = Store.filament(id); if(!f) return;
+    const b = Filament.learned(Filament.family(f)).best; if(!b) return;
+    if(b.s.nozzleT) f.tempNozzle = b.s.nozzleT;
+    if(b.s.bedT) f.tempBed = b.s.bedT;
+    await Store.put('filaments', f);
+    Modal.close(); UI.render(); Toast.ok('Saved '+Filament.temps(b.s)+' to '+Filament.label(f));
+  },
+  /* Adding a spool of something you have printed before: say what worked and
+     fill in the temperatures, unless you already typed your own. */
+  matchNew(){
+    const box = document.getElementById('fLearn'); if(!box) return;
+    const probe = {id:'new', brand: Modal.val('fBrand'), material: Modal.val('fMat'), colorName: Modal.val('fColor')};
+    const k = Filament.key(probe);
+    const fam = Store.filaments.filter(x=>Filament.key(x) === k);
+    const L = fam.length ? Filament.learned(fam) : null;
+    if(!L || !L.rows.length){
+      box.innerHTML = ''; box.hidden = true;
+      // take back anything filled in for a match that no longer applies
+      ['fTn','fTb'].forEach(id=>{ const el = document.getElementById(id); if(el && el.dataset.auto === '1'){ el.value = ''; el.dataset.auto = ''; } });
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = 'You have printed this before. '+Filament.summary(L);
+    const b = L.best; if(!b) return;
+    [['fTn', b.s.nozzleT], ['fTb', b.s.bedT]].forEach(([id, v])=>{
+      const el = document.getElementById(id);
+      if(el && v && (!el.value || el.dataset.auto === '1')){ el.value = v; el.dataset.auto = '1'; }
+    });
+  },
 
   edit(id){
     const f = id ? Store.filament(id) : null;
+    // an existing spool shows what its filament has taught you; a new one
+    // looks for a match as you type its brand, material and colour
+    const L = f ? Filament.learned(Filament.family(f)) : null;
+    const learnNow = L && L.rows.length ? Filament.summary(L) : '';
+    const learnIn = f ? '' : ' oninput="PV.Filament.matchNew()"';
     Modal.open(f ? 'Edit spool' : 'Add spool',
       '<div class="fr">'+
-        '<div class="f"><label>Brand</label><input id="fBrand" value="'+U.attr(f?f.brand:'')+'" placeholder="Polymaker" list="brandList">'+
+        '<div class="f"><label>Brand</label><input id="fBrand" value="'+U.attr(f?f.brand:'')+'" placeholder="Polymaker" list="brandList"'+learnIn+'>'+
           '<datalist id="brandList">'+U.uniq(Store.filaments.map(x=>x.brand).filter(Boolean)).map(b=>'<option value="'+U.attr(b)+'">').join('')+'</datalist></div>'+
-        '<div class="f"><label>Material</label><input id="fMat" value="'+U.attr(f?f.material:'PLA')+'" list="matList2">'+
+        '<div class="f"><label>Material</label><input id="fMat" value="'+U.attr(f?f.material:'PLA')+'" list="matList2"'+learnIn+'>'+
           '<datalist id="matList2">'+MATERIALS.map(x=>'<option value="'+x+'">').join('')+'</datalist></div>'+
       '</div>'+
       '<div class="fr">'+
-        '<div class="f"><label>Color name</label><input id="fColor" value="'+U.attr(f?f.colorName:'')+'" placeholder="Galaxy Black"></div>'+
+        '<div class="f"><label>Color name</label><input id="fColor" value="'+U.attr(f?f.colorName:'')+'" placeholder="Galaxy Black"'+learnIn+'></div>'+
         '<div class="f"><label>Color swatch</label><input type="color" id="fHex" value="'+U.attr(f&&f.colorHex?f.colorHex:'#ff8a3d')+'"></div>'+
       '</div>'+
+      '<div class="note" id="fLearn" role="status"'+(learnNow ? '>'+learnNow : ' hidden>')+'</div>'+
       '<div class="fr3">'+
         '<div class="f"><label>Spool net weight (g)</label><input type="number" id="fWeight" value="'+U.attr(f?f.spoolWeightG:1000)+'" '+
           'data-prev="'+U.attr(f?f.spoolWeightG:1000)+'" oninput="PV.Filament.followWeight(this)">'+
@@ -5124,8 +5354,8 @@ const Filament = {
       '</div>'+
       '<div class="fr3">'+
         '<div class="f"><label>Diameter (mm)</label><input type="number" step="0.01" id="fDia" value="'+U.attr(f?f.diameter:1.75)+'"></div>'+
-        '<div class="f"><label>Nozzle temp (C)</label><input type="number" id="fTn" value="'+U.attr(f?f.tempNozzle:'')+'" placeholder="215"></div>'+
-        '<div class="f"><label>Bed temp (C)</label><input type="number" id="fTb" value="'+U.attr(f?f.tempBed:'')+'" placeholder="60"></div>'+
+        '<div class="f"><label>Nozzle temp (C)</label><input type="number" id="fTn" value="'+U.attr(f?f.tempNozzle:'')+'" placeholder="215" oninput="this.dataset.auto=\'\'"></div>'+
+        '<div class="f"><label>Bed temp (C)</label><input type="number" id="fTb" value="'+U.attr(f?f.tempBed:'')+'" placeholder="60" oninput="this.dataset.auto=\'\'"></div>'+
       '</div>'+
       (Store.printers.length ? '<div class="f"><label>Loaded in</label>'+
         '<select id="fPrinter"><option value="">Any printer</option>'+
@@ -6033,6 +6263,7 @@ const Monitor = {
       printer: printer.name, grams: grams || null,
       timeMin: elapsed ? Math.round(elapsed/60) : null,
       jobFile: name,   // what the printer called it, so the same job is not logged twice
+      set: (file && Prints.settingsOf(file.g)) || (model ? Prints.settingsFor(model.id) : null),
       loggedAt: Date.now(),   // paired with jobFile to spot a repeated tick
       material: '', notes: (cancelled ? 'Stopped early ('+now.state+')' : 'Logged automatically from '+printer.name)+
         (guessed ? ', matched to this model by name' : '')+
@@ -8263,6 +8494,22 @@ const Demo = {
         createdAt: now - Math.floor(rnd()*150)*day
       });
     }
+    /* What each print was sliced with. Worked out from the print rather than
+       drawn from rnd(), so the rest of the demo comes out the same as before.
+       Failures ran cooler, which gives What worked something to say. */
+    prints.forEach((p, j)=>{
+      const fil = filaments.find(f=>f.id === p.filamentId);
+      const m = (fil.material || '').toUpperCase();
+      const base = m.indexOf('PETG') === 0 ? [240, 80, 0.95, 12] : m.indexOf('TPU') === 0 ? [228, 40, 1, 3.5]
+                 : m.indexOf('ASA') === 0 ? [255, 100, 0.96, 15] : [220, 60, 0.98, 21];
+      const voron = p.printer === 'Voron 2.4';
+      p.set = {filProfile: fil.brand+' '+fil.material+' @'+p.printer, nozzleT: base[0] - (p.result === 'fail' ? 10 : 0),
+        bedT: base[1], plate: voron ? 'Textured PEI Plate' : 'Cool Plate', flow: base[2], pa: voron ? 0.035 : 0.02,
+        retract: m.indexOf('TPU') === 0 ? 0 : 0.8, maxVol: base[3], layerH: p.layerH, slicer: voron ? 'OrcaSlicer 2.3.0' : 'BambuStudio 2.2.0'};
+    });
+    // a finished roll of the same Galaxy Black, so its history carries over
+    filaments.push(Object.assign({}, filaments[0], {id:'df9', remainingG:0, archived:true}));
+    prints.forEach((p, j)=>{ if(p.filamentId === 'df1' && j % 2) p.filamentId = 'df9'; });
 
     const queue = [
       ['dq1','dm22','Articulated Dragon',1,'hi','Bambu A1','df3','For the school fair on Saturday.'],
