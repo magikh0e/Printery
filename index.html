@@ -191,6 +191,15 @@ button.hide-lg{display:none}
   font:500 12px var(--mono);color:var(--dim);cursor:pointer}
 .wpick button:hover{color:var(--txt);border-color:var(--line2)}
 .wpick button[aria-pressed=true]{color:var(--acc-tx);border-color:var(--acc)}
+/* One row per spool on a multi-colour print. */
+.uses{display:grid;gap:6px;margin:8px 0 6px}
+.urow{display:grid;grid-template-columns:14px minmax(70px,auto) 1fr 80px auto auto;gap:8px;align-items:center}
+.urow .sw{width:14px;height:14px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--line2)}
+.urow .ulab{font-size:12.5px;color:var(--dim);white-space:nowrap}
+.urow .ug{font-size:12.5px;color:var(--dim2)}
+.urow select,.urow input{width:100%;background:var(--bg3);border:1px solid var(--line);border-radius:8px;padding:6px 8px;outline:none}
+.urow select:focus,.urow input:focus{border-color:var(--acc)}
+@media(max-width:520px){.urow{grid-template-columns:14px 1fr 70px auto auto}.urow .ulab{display:none}}
 .fr{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 .fr3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 12px}
 input[type=color]{padding:2px;height:36px;cursor:pointer}
@@ -1225,7 +1234,7 @@ function kindOf(ext){ return EXT_KIND[ext] || 'other'; }
 /* Bumped whenever the scanner learns to extract something new from a file.
    Records stamped with an older value get re-read on the next scan, so an app
    update does not silently skip files that were already indexed. */
-const META_V = 4;   // 4: filament profile, flow, pressure advance, retraction, plate
+const META_V = 5;   // 4: filament profile, flow, pressure advance, retraction, plate; 5: grams per slot
 function isPrintable(ext){ const k=kindOf(ext); return k==='mesh'||k==='gcode'||k==='cad'; }
 
 /* Folder names that are containers or variants, not model names of their own */
@@ -1652,6 +1661,14 @@ function pvWorkerMain(){
       g.grams = Math.round(n.reduce((s,x)=>s+x, 0) * 100) / 100;
       const ml = listOf(/;\s*filament used \[mm\]\s*=\s*([^\n]+)/i);
       if(ml && ml.length > 1) g.mm = ml.reduce((s,x)=>s + (parseFloat(x)||0), 0);
+      // each slot the print used, with its colour and material, so a
+      // multi-colour print can be logged against the right spools
+      const cols = listOf(/;\s*filament_colou?r\s*=\s*([^\n]+)/i);
+      const types = listOf(/;\s*filament_type\s*=\s*([^\n]+)/i);
+      const slots = n.map((x, i)=>({slot: i + 1, grams: Math.round(x * 10) / 10,
+        color: cols && /^#[0-9a-f]{6}/i.test(cols[i] || '') ? cols[i].slice(0, 7) : null,
+        material: types && types[i] ? types[i] : null})).filter(x=>x.grams >= 0.1);
+      if(slots.length > 1) g.slots = slots;
     }
     const at = (re, num)=>{
       const l = listOf(re); if(!l || !l.length) return null;
@@ -3023,7 +3040,8 @@ const Scan = {
       m.imgCount = list.filter(f=>f.kind==='image').length;
       m.mtime = list.reduce((s,f)=>Math.max(s, f.mtime||0), 0);
       m.est = best ? {timeMin:best.timeMin||null, grams:best.grams||null, material:best.material||null,
-                      layerH:best.layerH||null, nozzle:best.nozzle||null, printer:best.printer||null} : null;
+                      layerH:best.layerH||null, nozzle:best.nozzle||null, printer:best.printer||null,
+                      slots:best.slots||null} : null;
       m.updatedAt = Date.now();
       models.push(m);
       oldModels.delete(mid);
@@ -4957,9 +4975,15 @@ const Prints = {
 
   cost(p){
     let c = 0;
-    const fil = p.filamentId ? Store.filament(p.filamentId) : null;
-    const perKg = (p.costPerKg != null ? p.costPerKg : (fil ? fil.costPerKg : null));
-    if(p.grams && perKg) c += p.grams/1000 * perKg;
+    if(p.uses && p.uses.length > 1){
+      // each spool at its own price
+      p.uses.forEach(u=>{ const f = u.filamentId ? Store.filament(u.filamentId) : null;
+        if(u.grams && f && f.costPerKg) c += u.grams/1000 * f.costPerKg; });
+    } else {
+      const fil = p.filamentId ? Store.filament(p.filamentId) : null;
+      const perKg = (p.costPerKg != null ? p.costPerKg : (fil ? fil.costPerKg : null));
+      if(p.grams && perKg) c += p.grams/1000 * perKg;
+    }
     if(p.timeMin && Store.settings.costPerHour) c += p.timeMin/60 * Store.settings.costPerHour;
     return c || null;
   },
@@ -4970,13 +4994,17 @@ const Prints = {
     const fil = p.filamentId ? Store.filament(p.filamentId) : null;
     const filName = fil ? (fil.brand+' '+fil.material+(fil.colorName?' '+fil.colorName:'')) : (p.filamentName || p.material || '');
     const sw = fil && fil.colorHex ? '<span class="sw" style="width:12px;height:12px;border-radius:3px;display:inline-block;vertical-align:-1px;background:'+U.attr(fil.colorHex)+'"></span> ' : '';
+    const more = p.uses && p.uses.length > 1 ? p.uses.length - 1 : 0;
+    const moreTip = more ? p.uses.map(u=>{ const f = u.filamentId ? Store.filament(u.filamentId) : null;
+      return (f ? Filament.label(f) : 'Untracked')+': '+U.num(u.grams || 0, 1)+' g'; }).join('\n') : '';
     return '<tr>'+
       '<td class="mono" style="white-space:nowrap;font-size:12px">'+U.date(p.date)+'</td>'+
       (compact ? '' : '<td>'+(m ? '<a href="#" onclick="event.preventDefault();PV.Modal.close();PV.Detail.open(\''+p.modelId+'\')">'+U.esc(m.name)+'</a>'
                               : '<span style="color:var(--dim2)">'+U.esc(p.modelName||'(removed)')+'</span>')+'</td>')+
       '<td><span class="bdg '+r[2]+'">'+r[1].split(' ')[0]+'</span></td>'+
       '<td class="nw" style="font-size:12.5px">'+U.esc(p.printer||'–')+'</td>'+
-      '<td style="font-size:12.5px;white-space:nowrap">'+sw+U.esc(filName||'–')+'</td>'+
+      '<td style="font-size:12.5px;white-space:nowrap"'+(more ? ' title="'+U.attr(moreTip)+'"' : '')+'>'+sw+U.esc(filName||'–')+
+        (more ? ' <span style="color:var(--dim2)">+'+more+'</span>' : '')+'</td>'+
       '<td class="num">'+(p.layerH?p.layerH:'–')+'</td>'+
       '<td class="num">'+(p.grams?U.num(p.grams,0):'–')+'</td>'+
       '<td class="num nw">'+(p.timeMin?U.dur(p.timeMin):'–')+'</td>'+
@@ -5011,11 +5039,10 @@ const Prints = {
           '<datalist id="prnList">'+U.uniq(Store.printers.map(x=>x.name).concat(Store.prints.map(x=>x.printer)).filter(Boolean))
             .map(n=>'<option value="'+U.attr(n)+'">').join('')+'</datalist></div>'+
       '</div>'+
-      '<div class="f"><label>Filament spool</label><select id="pFil" onchange="PV.Prints.onFil()">'+
+      '<div class="f"><label for="pFil">Filament spool</label><select id="pFil" onchange="PV.Prints.onFil()">'+
         '<option value="">(not tracked)</option>'+
-        Store.filaments.filter(f=>!f.archived).map(f=>'<option value="'+U.attr(f.id)+'"'+((p ? p.filamentId : Prints.guessSpool(m, est))===f.id?' selected':'')+'>'+
-          U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('')+
-        '</select></div>'+
+        Prints.spoolOpts(p ? p.filamentId : Prints.guessSpool(m, est))+
+        '</select><div id="pUses"></div></div>'+
       '<div class="fr3">'+
         '<div class="f"><label for="pMaterial">Material</label>'+matSelect('pMaterial', p ? p.material : (est.material||''), '', true)+'</div>'+
         '<div class="f"><label>Layer height (mm)</label><input type="number" step="0.01" id="pLayer" value="'+U.attr(p?p.layerH:(est.layerH||''))+'"></div>'+
@@ -5035,6 +5062,106 @@ const Prints = {
       '<div class="sp"></div>'+
       '<button class="b" onclick="PV.Modal.back()">Cancel</button>'+
       '<button class="b p" onclick="PV.Prints.save('+(p?"'"+p.id+"'":'null')+')">'+(p?'Save':'Log print')+'</button>', 'wide');
+    // a multi-colour print: one row per spool, from the log or from the slicer
+    Prints.setSplit(p ? (p.uses && p.uses.length > 1 ? p.uses.map(u=>Object.assign({}, u)) : null)
+                      : (est.slots && est.slots.length > 1 ? Prints.guessSlots(est.slots) : null));
+  },
+
+  spoolOpts(sel){
+    return Store.filaments.filter(f=>!f.archived || f.id === sel).map(f=>'<option value="'+U.attr(f.id)+'"'+(sel === f.id ? ' selected' : '')+'>'+
+      U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('');
+  },
+
+  /* Multi-colour prints. The slicer writes the grams for each slot it used,
+     with the slot's colour and material, so each becomes a row with the
+     spool that most likely sat in that slot: same material, and a colour
+     close enough to be the same filament. A guess that is not close stays
+     blank rather than taking grams off the wrong spool. Rows can be edited,
+     added for a slicer that does not say, and removed; below two rows it is
+     an ordinary one-spool print again. The spool with the most grams stays
+     the print's main spool, so everything that reads one spool still works. */
+  guessSlots(slots){
+    const active = Store.filaments.filter(f=>!f.archived);
+    const taken = new Set();
+    const dist = (a, b)=>{ const x = U.hex2rgb(a), y = U.hex2rgb(b); return Math.sqrt(x.reduce((s,v,i)=>s + (v-y[i])*(v-y[i]), 0)); };
+    return slots.map(sl=>{
+      const mat = (sl.material || '').toLowerCase();
+      let pick = null, bestD = 1e9;
+      active.forEach(f=>{
+        const fm = (f.material || '').toLowerCase();
+        if(!mat || !fm || !(fm === mat || fm.indexOf(mat) === 0 || mat.indexOf(fm) === 0)) return;
+        const d = (sl.color && f.colorHex ? dist(sl.color, f.colorHex) : 100) + (taken.has(f.id) ? 1000 : 0);
+        if(d < bestD){ bestD = d; pick = f; }
+      });
+      if(!pick || bestD > 150) pick = null; else taken.add(pick.id);
+      return {filamentId: pick ? pick.id : '', grams: sl.grams, color: sl.color, material: sl.material, slot: sl.slot};
+    });
+  },
+  useRow(u){
+    const f = u.filamentId ? Store.filament(u.filamentId) : null;
+    const col = u.color || (f && f.colorHex) || '';
+    const lab = u.slot ? 'Slot '+u.slot+(u.material ? ' · '+u.material : '') : 'Spool';
+    return '<div class="urow">'+
+      '<span class="sw" style="background:'+U.attr(col || 'transparent')+(col ? '' : ';border:1px dashed var(--line2)')+'"></span>'+
+      '<span class="ulab">'+U.esc(lab)+'</span>'+
+      '<select class="uFil" aria-label="Spool for '+U.attr(lab)+'" onchange="PV.Prints.syncUses()"><option value="">(not tracked)</option>'+Prints.spoolOpts(u.filamentId)+'</select>'+
+      '<input type="number" step="0.1" min="0" class="uG" aria-label="Grams for '+U.attr(lab)+'" value="'+U.attr(u.grams != null ? u.grams : '')+'" oninput="PV.Prints.syncUses()">'+
+      '<span class="ug">g</span>'+
+      '<button type="button" class="b g sm ico" aria-label="Remove this row" title="Remove" onclick="PV.Prints.dropUse(this)">'+I.x+'</button>'+
+    '</div>';
+  },
+  setSplit(rows){
+    const box = document.getElementById('pUses'); if(!box) return;
+    const fil = document.getElementById('pFil'), grams = document.getElementById('pGrams');
+    const on = !!(rows && rows.length > 1);
+    if(fil) fil.disabled = on;
+    if(grams) grams.readOnly = on;
+    box.innerHTML = on
+      ? '<div class="uses">'+rows.map(Prints.useRow).join('')+'</div>'+
+        '<div class="hint">Each spool loses its own grams. The total and the main spool above follow these rows.</div>'+
+        '<button type="button" class="b g sm" onclick="PV.Prints.addUse()">'+I.plus+' Add a spool</button>'
+      : '<button type="button" class="b g sm" style="margin-top:6px" onclick="PV.Prints.split()">Used more than one spool?</button>';
+    if(on) Prints.syncUses();
+  },
+  split(){
+    Prints.setSplit([{filamentId: Modal.val('pFil'), grams: Modal.num('pGrams')}, {filamentId:'', grams:null}]);
+    const g = document.querySelectorAll('#pUses .uG'); if(g[1]) g[1].focus();
+  },
+  addUse(){
+    const list = document.querySelector('#pUses .uses'); if(!list) return;
+    list.insertAdjacentHTML('beforeend', Prints.useRow({filamentId:'', grams:null}));
+    list.lastElementChild.querySelector('select').focus();
+    Modal._dirty = true;
+  },
+  dropUse(btn){
+    btn.closest('.urow').remove();
+    Modal._dirty = true;
+    const rows = Prints.readUses(true);
+    if(rows.length > 1){ Prints.syncUses(); return; }
+    // one left: an ordinary print on that spool
+    const r = rows[0] || {filamentId:'', grams:null};
+    Prints.setSplit(null);
+    document.getElementById('pFil').value = r.filamentId || '';
+    document.getElementById('pGrams').value = r.grams != null ? r.grams : '';
+  },
+  readUses(all){
+    const rows = Array.from(document.querySelectorAll('#pUses .urow')).map(el=>{
+      const g = parseFloat(el.querySelector('.uG').value);
+      return {filamentId: el.querySelector('.uFil').value, grams: isFinite(g) ? Math.round(g * 10) / 10 : null};
+    });
+    return all ? rows : rows.filter(r=>r.filamentId || r.grams);
+  },
+  syncUses(){
+    const rows = Prints.readUses();
+    const total = rows.reduce((s,r)=>s + (r.grams || 0), 0);
+    const grams = document.getElementById('pGrams'); if(grams) grams.value = total ? Math.round(total * 10) / 10 : '';
+    const main = U.sortBy(rows.filter(r=>r.filamentId), r=>r.grams || 0, 'desc')[0];
+    const fil = document.getElementById('pFil'); if(fil) fil.value = main ? main.filamentId : '';
+    Prints.onFil();
+  },
+  // what comes off which spool for a print
+  debits(p){
+    return (p.uses && p.uses.length ? p.uses : [{filamentId: p.filamentId, grams: p.grams}]).filter(u=>u.filamentId);
   },
 
   onFil(){
@@ -5066,20 +5193,29 @@ const Prints = {
     // re-slice of the same model does not rewrite history
     if(!old || !old.set || old.modelId !== modelId) p.set = Prints.settingsFor(modelId);
     if(!p.set) delete p.set;
-    // adjust spool balances
-    if(old && old.filamentId){ const f = Store.filament(old.filamentId);
-      if(f){ f.remainingG = (f.remainingG||0) + (old.grams||0); await Store.put('filaments', f); } }
-    let short = null;
-    if(p.filamentId){ const f = Store.filament(p.filamentId);
+    const uses = Prints.readUses();
+    if(uses.length > 1){
+      p.uses = uses;
+      p.grams = Math.round(uses.reduce((s,u)=>s + (u.grams || 0), 0) * 10) / 10 || null;
+      const main = U.sortBy(uses.filter(u=>u.filamentId), u=>u.grams || 0, 'desc')[0];
+      p.filamentId = main ? main.filamentId : '';
+    } else delete p.uses;
+    // adjust spool balances: put back what the old version took, then take
+    // what this one says, spool by spool
+    const round = x=>Math.round(x * 10) / 10;
+    if(old) for(const u of Prints.debits(old)){ const f = Store.filament(u.filamentId);
+      if(f){ f.remainingG = round((f.remainingG||0) + (u.grams||0)); await Store.put('filaments', f); } }
+    const short = [];
+    for(const u of Prints.debits(p)){ const f = Store.filament(u.filamentId);
       if(f){
-        if((p.grams||0) > (f.remainingG||0) + 0.5) short = f;
-        f.remainingG = Math.max(0, (f.remainingG||0) - (p.grams||0)); await Store.put('filaments', f); } }
+        if((u.grams||0) > (f.remainingG||0) + 0.5) short.push(f);
+        f.remainingG = Math.max(0, round((f.remainingG||0) - (u.grams||0))); await Store.put('filaments', f); } }
     await Store.put('prints', p);
     Modal.close();
     if(Detail.cur === modelId) Detail.open(modelId); else UI.render();
     Toast.ok(printId ? 'Print updated' : 'Print logged');
-    if(short) Toast.show('That is more than was left on '+short.brand+' '+short.material+
-      (short.colorName ? ', '+short.colorName : '')+', so it now reads 0 g. Weigh the spool and correct it under Filament if that is wrong.', '', 9000);
+    if(short.length) Toast.show('That is more than was left on '+short.map(Filament.label).join(' and ')+', so '+
+      (short.length === 1 ? 'it now reads' : 'they now read')+' 0 g. Weigh the spool and correct it under Filament if that is wrong.', '', 9000);
     if(Prints._afterSave){ const f = Prints._afterSave; Prints._afterSave = null; f(p); }
   },
   /* The spool a print most likely came off: the one this model was last
@@ -5126,9 +5262,10 @@ const Prints = {
 
   del(id){
     const p = Store.prints.find(x=>x.id===id); if(!p) return;
-    Modal.confirm('Delete this print log?', 'The entry from '+U.date(p.date)+' will be removed. Filament used will be credited back to the spool.', async ()=>{
-      if(p.filamentId){ const f = Store.filament(p.filamentId);
-        if(f){ f.remainingG = (f.remainingG||0) + (p.grams||0); await Store.put('filaments', f); } }
+    const many = Prints.debits(p).length > 1;
+    Modal.confirm('Delete this print log?', 'The entry from '+U.date(p.date)+' will be removed. Filament used will be credited back to the spool'+(many ? 's' : '')+'.', async ()=>{
+      for(const u of Prints.debits(p)){ const f = Store.filament(u.filamentId);
+        if(f){ f.remainingG = Math.round(((f.remainingG||0) + (u.grams||0)) * 10) / 10; await Store.put('filaments', f); } }
       await Store.remove('prints', id);
       Modal.close();
       if(Detail.cur === p.modelId) Detail.open(p.modelId); else UI.render();
@@ -8482,6 +8619,15 @@ const Demo = {
       });
     });
 
+    /* The multi-colour models were sliced with several slots, in colours
+       that match spools below, so logging one shows a row per spool. */
+    models.filter(m=>m.tags.indexOf('multi-color') >= 0).forEach((m, k)=>{
+      const g = m.est.grams || 40, a = Math.round(g * 0.6 * 10) / 10;
+      const rest = Math.round((g - a) * 10) / 10, b = k === 0 ? Math.round(rest * 0.7 * 10) / 10 : rest;
+      m.est.slots = [{slot:1, grams:a, color:'#efe7d8', material:'PLA'}, {slot:2, grams:b, color:'#22242a', material:'PLA'}]
+        .concat(k === 0 ? [{slot:4, grams: Math.round((rest - b) * 10) / 10, color:'#4fae5f', material:'PLA'}] : []);
+    });
+
     /* A few genuine duplicates, because an empty Duplicates tab makes the
        feature look broken rather than clean. Same hash, same size, two paths. */
     const twin = (a, b, sha, size)=>{
@@ -8556,6 +8702,11 @@ const Demo = {
     // a finished roll of the same Galaxy Black, so its history carries over
     filaments.push(Object.assign({}, filaments[0], {id:'df9', remainingG:0, archived:true}));
     prints.forEach((p, j)=>{ if(p.filamentId === 'df1' && j % 2) p.filamentId = 'df9'; });
+    // and one logged multi-colour print, split across two spools
+    const mc = prints.find(p=>{ const m = models.find(x=>x.id === p.modelId); return m && m.est.slots; }) || prints[0];
+    const mcA = Math.round((mc.grams || 30) * 0.6 * 10) / 10;
+    mc.uses = [{filamentId:'df3', grams: mcA}, {filamentId:'df1', grams: Math.round(((mc.grams || 30) - mcA) * 10) / 10}];
+    mc.filamentId = 'df3'; mc.material = 'PLA Basic';
 
     const queue = [
       ['dq1','dm22','Articulated Dragon',1,'hi','Bambu A1','df3','For the school fair on Saturday.'],
