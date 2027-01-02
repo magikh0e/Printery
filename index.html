@@ -5106,7 +5106,8 @@ const Filament = {
         '<div class="f"><label>Color swatch</label><input type="color" id="fHex" value="'+U.attr(f&&f.colorHex?f.colorHex:'#ff8a3d')+'"></div>'+
       '</div>'+
       '<div class="fr3">'+
-        '<div class="f"><label>Spool net weight (g)</label><input type="number" id="fWeight" value="'+U.attr(f?f.spoolWeightG:1000)+'"></div>'+
+        '<div class="f"><label>Spool net weight (g)</label><input type="number" id="fWeight" value="'+U.attr(f?f.spoolWeightG:1000)+'" '+
+          'data-prev="'+U.attr(f?f.spoolWeightG:1000)+'" oninput="PV.Filament.followWeight(this)"></div>'+
         '<div class="f"><label>Remaining (g)</label><input type="number" id="fRem" value="'+U.attr(f?f.remainingG:1000)+'"></div>'+
         '<div class="f"><label>Cost per kg</label><input type="number" step="0.01" id="fCost" value="'+U.attr(f?f.costPerKg:'')+'" placeholder="24.99"></div>'+
       '</div>'+
@@ -5126,6 +5127,14 @@ const Filament = {
       (f ? '<button class="b d" onclick="PV.Filament.del(\''+f.id+'\')">'+I.trash+' Delete</button>' : '')+
       '<div class="sp"></div><button class="b" onclick="PV.Modal.back()">Cancel</button>'+
       '<button class="b p" onclick="PV.Filament.save('+(f?"'"+f.id+"'":'null')+')">Save</button>', 'wide');
+  },
+  // A new spool is full, so Remaining follows the net weight while the two
+  // still agree. Type your own Remaining, or edit a spool that has been used,
+  // and they disagree, so it stops following.
+  followWeight(w){
+    const rem = document.getElementById('fRem');
+    if(rem && rem.value === w.dataset.prev) rem.value = w.value;
+    w.dataset.prev = w.value;
   },
   async save(id){
     const f = Object.assign({id: id || U.id('f')}, (id?Store.filament(id):null) || {}, {
