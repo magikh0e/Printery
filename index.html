@@ -6557,11 +6557,21 @@ const Monitor = {
       if(v.charAt(0) === '['){ try{ const a = JSON.parse(v); if(Array.isArray(a)) return a; }catch(e){} }
       return v.split(';').map(s=>s.trim());
     };
-    const w = list(m.filament_weights).map(Number), col = list(m.filament_colors),
+    /* A K2 running Creality's Moonraker names these its own way: grams per
+       slot as filament_used_g, strings, one per slot whether used or not, and
+       colours as default_filament_colour lined up with them. Its
+       filament_type lists only the slots the file uses, in order, so it is
+       matched to the used slots rather than by position. */
+    const w = list(m.filament_weights && list(m.filament_weights).length ? m.filament_weights : m.filament_used_g).map(Number),
+          col = list(m.filament_colors && list(m.filament_colors).length ? m.filament_colors : m.default_filament_colour),
           typ = list(m.filament_type), nam = list(m.filament_name), tmp = list(m.filament_temps).map(Number);
+    const used = w.map((g, i)=>(g || 0) >= 0.1 ? i : -1).filter(i=>i >= 0);
+    const matOf = i=>typ.length === w.length ? typ[i] :
+                     typ.length === 1 ? typ[0] :
+                     typ.length === used.length ? typ[used.indexOf(i)] : '';
     let slots = w.map((g, i)=>({slot: i + 1, grams: Math.round((g || 0) * 10) / 10,
       color: /^#[0-9a-f]{6}/i.test(String(col[i] || '')) ? String(col[i]).slice(0, 7) : '',
-      material: typ[i] || (typ.length === 1 ? typ[0] : '')})).filter(s=>s.grams >= 0.1);
+      material: matOf(i) || ''})).filter(s=>s.grams >= 0.1);
     const ui = slots.length ? slots.reduce((b, s)=>s.grams > b.grams ? s : b).slot - 1 : 0;
     if(slots.length < 2) slots = null;
     const set = {};
@@ -6718,6 +6728,7 @@ const Monitor = {
         '<span class="f" title="'+U.attr(st.filename)+'">'+U.esc(U.base(st.filename))+'</span>'+
         '<span class="bar"><i style="width:'+pct+'%"></i></span>'+
         '<span class="pc">'+pct+'%</span>'+
+        (st.layers > 0 ? '<span class="lf">layer '+Math.round(st.layer || 0)+' of '+Math.round(st.layers)+'</span>' : '')+
         (left ? '<span class="lf">'+U.esc(left)+'</span>' : '')+
         (st.state === 'paused' ? '<span class="lf">paused</span>' : '')+'</div>';
     }).join('');

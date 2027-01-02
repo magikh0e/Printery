@@ -1069,6 +1069,8 @@ pub struct JobStatus {
     remaining_s: f64,
     filament_mm: f64,
     message: String,
+    layer: f64,         // 0 when the printer does not say
+    layers: f64,
 }
 
 /// What the printer is doing right now.
@@ -1081,6 +1083,7 @@ async fn pv_printer_status(addr: String, flavour: String, api_key: Option<String
     let offline = |msg: &str| JobStatus {
         state: "offline".into(), filename: String::new(), progress: 0.0,
         elapsed_s: 0.0, remaining_s: 0.0, filament_mm: 0.0, message: msg.into(),
+        layer: 0.0, layers: 0.0,
     };
     let base = base_url(&addr);
     let c = match client() { Ok(c) => c, Err(e) => return offline(&e) };
@@ -1105,6 +1108,7 @@ async fn pv_printer_status(addr: String, flavour: String, api_key: Option<String
             remaining_s: v["progress"]["printTimeLeft"].as_f64().unwrap_or(0.0),
             filament_mm: v["job"]["filament"]["tool0"]["length"].as_f64().unwrap_or(0.0),
             message: String::new(),
+            layer: 0.0, layers: 0.0,
         };
     }
 
@@ -1116,14 +1120,42 @@ async fn pv_printer_status(addr: String, flavour: String, api_key: Option<String
     let v: serde_json::Value = match r.json().await { Ok(v) => v, Err(e) => return offline(&e.to_string()) };
     let st = &v["result"]["status"];
     let ps = &st["print_stats"];
+    let vs = &st["virtual_sdcard"];
     let raw = ps["state"].as_str().unwrap_or("").to_lowercase();
-    let progress = st["display_status"]["progress"]
-        .as_f64()
-        .or_else(|| st["virtual_sdcard"]["progress"].as_f64())
-        .unwrap_or(0.0);
+    let filename = ps["filename"].as_str().unwrap_or("").to_string();
     let elapsed = ps["print_duration"].as_f64().unwrap_or(0.0);
-    // Klipper reports elapsed but not remaining, so it is inferred from progress
-    let remaining = if progress > 0.02 { (elapsed / progress) - elapsed } else { 0.0 };
+    let (start, end, estimate) = if raw == "printing" || raw == "paused" {
+        job_meta(&addr, vs, &filename).await
+    } else {
+        (0.0, 0.0, 0.0)
+    };
+    /* Progress the way the printer's own screen and Mainsail work it out: how
+       far through the moves it is, leaving out the header and the thumbnails
+       before them and the config block after. display_status is only as good
+       as the M73 lines in the file, and on a K2 it sat at 84% while the
+       screen said 96%. It is the fallback now, not the first choice. */
+    let pos = vs["file_position"].as_f64().unwrap_or(0.0);
+    let progress = if end > start && pos > 0.0 {
+        ((pos - start) / (end - start)).clamp(0.0, 1.0)
+    } else {
+        vs["progress"].as_f64()
+            .filter(|p| *p > 0.0)
+            .or_else(|| st["display_status"]["progress"].as_f64())
+            .unwrap_or(0.0)
+    };
+    /* Time left from the slicer's estimate less the time printed, which is
+       what the printer shows. Only when there is no estimate, or the print
+       has run past it, is it inferred from progress, the old way. */
+    let inferred = if progress > 0.02 { (elapsed / progress) - elapsed } else { 0.0 };
+    let remaining = if estimate > 0.0 && estimate > elapsed { estimate - elapsed } else { inferred };
+    // a K2 reports layers on virtual_sdcard, stock Klipper on print_stats.info
+    let num = |x: &serde_json::Value| x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0);
+    let mut layer = num(&ps["info"]["current_layer"]);
+    let mut layers = num(&ps["info"]["total_layer"]);
+    if layers <= 0.0 {
+        layer = num(&vs["layer"]);
+        layers = num(&vs["layer_count"]);
+    }
     JobStatus {
         state: match raw.as_str() {
             "printing" => "printing".into(),
@@ -1134,13 +1166,54 @@ async fn pv_printer_status(addr: String, flavour: String, api_key: Option<String
             "error" => "error".into(),
             other => other.to_string(),
         },
-        filename: ps["filename"].as_str().unwrap_or("").to_string(),
+        filename,
         progress,
         elapsed_s: elapsed,
         remaining_s: remaining.max(0.0),
         filament_mm: ps["filament_used"].as_f64().unwrap_or(0.0),
         message: ps["message"].as_str().unwrap_or("").to_string(),
+        layer,
+        layers,
     }
+}
+
+/// Where the moves start and end in the running file, and the slicer's time
+/// estimate, as (start byte, end byte, seconds); 0 for anything unknown.
+///
+/// A K2 hands the metadata over with the status. Stock Moonraker needs one
+/// more request, so the answer is kept per printer and file, and a poll every
+/// twenty seconds does not ask again for a file it has already asked about.
+async fn job_meta(addr: &str, vs: &serde_json::Value, filename: &str) -> (f64, f64, f64) {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (f64, f64, f64)>>> =
+        std::sync::OnceLock::new();
+    let pick = |m: &serde_json::Value| (
+        m["gcode_start_byte"].as_f64().unwrap_or(0.0),
+        m["gcode_end_byte"].as_f64().unwrap_or(0.0),
+        m["estimated_time"].as_f64().unwrap_or(0.0),
+    );
+    if filename.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    let cur = &vs["cur_print_data"];
+    if cur["metadata"].is_object() && cur["filename"].as_str() == Some(filename) {
+        return pick(&cur["metadata"]);
+    }
+    let key = format!("{}|{}", addr, filename);
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).copied()) {
+        return hit;
+    }
+    let got = match moonraker_get(addr, "/server/files/metadata", &[("filename", filename.to_string())]).await {
+        Ok(m) => pick(&m),
+        Err(_) => (0.0, 0.0, 0.0),
+    };
+    if let Ok(mut c) = cache.lock() {
+        if c.len() > 200 {
+            c.clear();
+        }
+        c.insert(key, got);
+    }
+    got
 }
 
 /// GET a Moonraker endpoint and hand back its `result`. Short timeout: these
