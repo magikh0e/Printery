@@ -61,31 +61,68 @@ def record(pw, url, name, steps):
 
 
 def printvault(page):
-    beat(page, 2.0)                      # the library draws itself
-    for _ in range(6):                   # a slow look down the grid
+    """Library, one model, then the things the reel exists to show off:
+    a multi-colour print logged against every spool it used, a spool that
+    remembers what printed well on it, the queue checking every colour,
+    and picking several models at once in the light theme."""
+    beat(page, 1.6)                      # the library draws itself
+    for _ in range(4):                   # a short look down the grid
         page.mouse.wheel(0, 160)
-        beat(page, 0.22)
-    beat(page, 0.8)
+        beat(page, 0.2)
+    beat(page, 0.4)
     page.mouse.wheel(0, -1200)
-    beat(page, 0.6)
+    beat(page, 0.4)
 
-    # A model tile is div.pv-card with an onclick of PV.Library.click(event, id).
-    # Not PV.Detail.open, which is what the detail view calls internally and what
-    # a first guess at this selector matched: nothing.
-    card = page.locator("div.pv-card").first
-    if card.count():
-        card.click()
-        beat(page, 3.0)                  # one model, its files and its settings
-        page.keyboard.press("Escape")
-        beat(page, 0.6)
-    else:
-        print("  (no model card found, skipped the detail view)", file=sys.stderr)
-
-    for tab, hold in (("Duplicates", 2.8), ("Prints", 2.6)):
-        t = page.get_by_text(tab, exact=True).first
+    def tab(name, hold):
+        t = page.locator("nav button", has_text=name).first
         if t.count():
             t.click()
             beat(page, hold)
+        else:
+            print(f"  (no {name} tab, skipped)", file=sys.stderr)
+
+    # A model tile is div.pv-card with an onclick of PV.Library.click(event, id).
+    # Sorted by name, the first is the Articulated Dragon, which the demo slices
+    # in three colours; that is what makes the next step worth filming.
+    card = page.locator("div.pv-card").first
+    if card.count():
+        card.click()
+        beat(page, 2.4)                  # one model, its files and its settings
+        log = page.locator("#modal .pv-mf button", has_text="Log print").first
+        if log.count():
+            log.click()
+            beat(page, 3.0)              # a row per colour, each on its own spool
+        page.keyboard.press("Escape")
+        beat(page, 0.3)
+        if page.locator("#modal .pv-mh").count():   # Escape can step back to the model first
+            page.keyboard.press("Escape")
+        beat(page, 0.4)
+    else:
+        print("  (no model card found, skipped the detail view)", file=sys.stderr)
+
+    tab("Filament", 0.7)
+    worked = page.get_by_role("button", name="What worked with Polymaker PLA Galaxy Black").first
+    if worked.count():
+        worked.click()
+        beat(page, 3.0)                  # the settings that printed well on it
+        page.keyboard.press("Escape")
+        beat(page, 0.4)
+    else:
+        print("  (no What worked button, skipped)", file=sys.stderr)
+
+    tab("Queue", 2.6)                    # grams needed against grams left, per spool
+
+    tab("Library", 0.5)
+    theme = page.get_by_role("button", name="Toggle theme").first
+    if theme.count():
+        theme.click()
+        beat(page, 0.6)
+    cards = page.locator("div.pv-card")
+    for i in (1, 2, 4):                  # Ctrl-click picks, it does not open
+        if cards.count() > i:
+            cards.nth(i).click(modifiers=["Control"])
+            beat(page, 0.35)
+    beat(page, 2.0)
 
 
 def headfit(page):
@@ -99,17 +136,34 @@ def headfit(page):
         else:
             print(f"  (no button called {label}, skipped)", file=sys.stderr)
 
-    press("Large", 1.8)                  # the head changes shape on screen
+    press("Large", 1.6)                  # the head changes shape on screen
 
-    # The side panel is <details> sections and only Head and Helmet start open,
-    # so the button that does the actual work is not on screen until Fit check
-    # is expanded. Worth opening on camera: it is how you would find it too.
-    fit = page.locator("details.grp summary", has_text="Fit check").first
-    if fit.count():
-        fit.click()
+    # Since 0.9 the generated shell follows the head, so on its own it is clear
+    # all round and the paint is one flat colour. Sliding it back a little, the
+    # way a helmet sits wrong on a real head, makes it bite at the brow, which
+    # is the picture that explains the tool. Arrow keys rather than a click, so
+    # it slides on camera instead of jumping: 28 steps of 0.5 mm.
+    slider = page.get_by_label("Front / back", exact=True).first
+    if slider.count():
+        slider.scroll_into_view_if_needed()
+        slider.focus()
+        for _ in range(28):
+            page.keyboard.press("ArrowLeft")
+            page.wait_for_timeout(35)
+        beat(page, 0.8)
+    else:
+        print("  (no Front / back slider, skipped)", file=sys.stderr)
+
+    # The side panel is <details> sections. Fit check holds the button that
+    # does the actual work.
+    # Since 0.9.1 it starts open, and clicking an open summary would fold
+    # the button away, so only open it if it is shut.
+    fit = page.locator("details.grp", has=page.locator("summary", has_text="Fit check")).first
+    if fit.count() and not fit.evaluate("d => d.open"):
+        fit.locator("summary").click()
         beat(page, 1.0)
 
-    press("Analyse fit", 3.4)            # clearance painted onto the head
+    press("Analyse fit", 3.4)            # clearance painted on, red at the brow
     # Side then back to iso. Top is left out on purpose: straight down, a head
     # with no face in frame is an egg, and it undoes the work the previous eight
     # seconds did to make it read as a head.

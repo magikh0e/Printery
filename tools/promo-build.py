@@ -1,8 +1,13 @@
 """Cut the recorded clips into one vertical reel.
 
 Takes promo/printvault.webm and promo/headfit.webm from tools/promo-record.py
-and produces promo/printvault-headfit-reel.mp4: 1080x1920, about 30 seconds, no
+and produces promo/printvault-headfit-reel.mp4: 1080x1920, about 40 seconds, no
 audio, because the soundtrack gets added in whatever app it is posted from.
+
+The copy on the site does have music. Pass --music with an audio file and a
+second cut, printvault-headfit-reel-music.mp4, gets the start of it laid
+under the whole reel with a fade at the end. The track it has used so far is
+"Bandit Romance" by jumpingbunny from Pixabay, from the top.
 
 The cards are drawn here rather than kept as files. promo/ is gitignored, so an
 asset living only in there is an asset that disappears on a fresh clone; the
@@ -15,6 +20,7 @@ column of one thing, which is not what it is. The caption underneath changes
 with what is on screen.
 
     py tools/promo-build.py
+    py tools/promo-build.py --music path/to/track.mp3
 
 Needs ffmpeg and Chrome on PATH.
 """
@@ -95,20 +101,22 @@ CARDS = {
 
 # clip, where to start, how long, the heading over it, and what the captions say
 SEGMENTS = [
-    # Timed against a contact sheet of the clip, one frame per second, not
+    # Timed against a contact sheet of the clip, two frames per second, not
     # against the sleeps in the recorder: page loads and renders push them
     # around and a caption describing the previous screen is worse than none.
-    ("printvault", 0.4, 13.0, "Printery", [
-        (0.0, 4.4, "Point it at the folder you already have"),
-        (4.4, 7.2, "Every model, its files and its settings"),
-        (7.2, 10.6, "Duplicates, and what they are costing you"),
-        (10.6, 13.0, "A record of what you printed, and with what"),
+    ("printvault", 0.4, 19.8, "Printery", [
+        (0.0, 2.6, "Point it at the folder you already have"),
+        (2.6, 5.0, "Every model, its files and its settings"),
+        (5.0, 8.2, "Multi-colour prints come off every spool used"),
+        (8.2, 12.6, "Each spool remembers what printed well on it"),
+        (12.6, 15.6, "The queue checks every colour has enough left"),
+        (15.6, 19.8, "Pick several and queue them in one go"),
     ]),
-    ("headfit", 1.0, 12.0, "Headfit", [
-        (0.0, 3.0, "A head built from three tape measurements"),
-        (3.0, 5.2, "The helmet sits where you would wear it"),
-        (5.2, 8.6, "Clearance painted on. Red is where it bites"),
-        (8.6, 12.0, "Check it from any angle before you commit"),
+    ("headfit", 1.0, 13.0, "Headfit", [
+        (0.0, 3.2, "A head built from three tape measurements"),
+        (3.2, 5.6, "Slide the helmet to where you would wear it"),
+        (5.6, 9.0, "Clearance painted on. Red is where it bites"),
+        (9.0, 13.0, "Check it from any angle before you commit"),
     ]),
 ]
 
@@ -174,9 +182,24 @@ def build_card(name, dur):
     return out
 
 
+def duration(path):
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                 "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout.strip())
+
+
+def report(path):
+    print(f"\n{path.name}  {duration(path):.1f}s  {path.stat().st_size / 1_000_000:.1f} MB")
+
+
 if __name__ == "__main__":
     if not shutil.which("ffmpeg"):
         sys.exit("no ffmpeg on PATH")
+    music = None
+    if "--music" in sys.argv:
+        i = sys.argv.index("--music")
+        if i + 1 >= len(sys.argv) or not Path(sys.argv[i + 1]).is_file():
+            sys.exit("--music wants the path to an audio file")
+        music = Path(sys.argv[i + 1])
     for name, *_ in SEGMENTS:
         if not (OUT / f"{name}.webm").exists():
             sys.exit(f"no promo/{name}.webm, run tools/promo-record.py first")
@@ -206,7 +229,17 @@ if __name__ == "__main__":
         print(f"\n{final.name} is open somewhere, so the new cut is {tmp.name}.")
         print("Close it and rename, or re-run this once it is closed.")
         final = tmp
-    size = final.stat().st_size / 1_000_000
-    dur = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                          "-of", "csv=p=0", str(final)], capture_output=True, text=True).stdout.strip()
-    print(f"\n{final.name}  {float(dur):.1f}s  {size:.1f} MB")
+    report(final)
+
+    if music:
+        # -shortest would end on whichever runs out first; the reel is always
+        # shorter than a song, so -t the reel's length and fade the last two
+        # seconds rather than cutting the music off mid-bar.
+        length = duration(final)
+        scored = OUT / "printvault-headfit-reel-music.mp4"
+        run(["ffmpeg", "-v", "error", "-i", str(final), "-i", str(music),
+             "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+             "-af", f"afade=t=out:st={max(0.0, length - 2.0):.2f}:d=2",
+             "-c:a", "aac", "-b:a", "160k", "-t", f"{length:.2f}",
+             "-movflags", "+faststart", "-y", str(scored)])
+        report(scored)

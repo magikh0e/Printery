@@ -33,18 +33,20 @@ an invented library so you can click around. It runs entirely in memory, so it
 cannot see or change a real library in the same browser, and it disappears when
 you close the tab.
 
-### Thirty seconds of it working
+### Forty seconds of it working
 
 <a href="https://youtu.be/B8cpOXRhWRE"><img src="docs/reel-poster.webp" width="300"
- alt="Printery and Headfit, thirty seconds of it working"></a>
+ alt="Printery and Headfit, forty seconds of it working"></a>
 
-The library, a model with its files and settings, the duplicates, the print log,
-then Headfit checking a helmet against a head built from tape measurements.
+The library, a model with its files and settings, a multi-colour print coming off
+every spool it used, what worked on a spool, and the queue checking there is
+enough of each colour. Then Headfit checking a helmet against a head built from
+tape measurements.
 Filmed against the demo library, so every model in it is invented.
 
 It plays on [YouTube](https://youtu.be/B8cpOXRhWRE) or on [the site](https://printery.magikh0e.com/#reel),
-and the file itself is attached to
-[the latest release](https://github.com/magikh0e/Printery/releases/latest).
+and [the file itself](https://printery.magikh0e.com/printvault-headfit-reel.mp4)
+is there too.
 GitHub will not play a video that lives in a repo, which is why this is a poster
 and not a player.
 
