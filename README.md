@@ -35,7 +35,7 @@ you close the tab.
 
 ### Forty seconds of it working
 
-<a href="https://youtu.be/B8cpOXRhWRE"><img src="docs/reel-poster.webp" width="300"
+<a href="https://youtube.com/shorts/MIgW81ryPLI"><img src="docs/reel-poster.webp" width="300"
  alt="Printery and Headfit, forty seconds of it working"></a>
 
 The library, a model with its files and settings, a multi-colour print coming off
@@ -44,7 +44,7 @@ enough of each colour. Then Headfit checking a helmet against a head built from
 tape measurements.
 Filmed against the demo library, so every model in it is invented.
 
-It plays on [YouTube](https://youtu.be/B8cpOXRhWRE) or on [the site](https://printery.magikh0e.com/#reel),
+It plays on [YouTube](https://youtube.com/shorts/MIgW81ryPLI) or on [the site](https://printery.magikh0e.com/#reel),
 and [the file itself](https://printery.magikh0e.com/printvault-headfit-reel.mp4)
 is there too.
 GitHub will not play a video that lives in a repo, which is why this is a poster
