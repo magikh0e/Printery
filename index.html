@@ -580,7 +580,7 @@ table.t td.trunc{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-sp
  * Copyright (C) 2026 magikh0e
  * License: GPL-3.0-or-later (https://www.gnu.org/licenses/gpl-3.0.html)
  */
-const APP_VERSION = '0.3.6';
+const APP_VERSION = '0.3.7';
 
 /* ============================================================
    U: utilities
@@ -8799,6 +8799,12 @@ const Keys = {
 
 const WhatsNew = {
   notes: [
+    ['0.3.7', [
+      'Filament remembers what worked. Each print log now keeps the slicer settings it was printed with: the filament profile, nozzle and bed temperature, plate, flow ratio, pressure advance, retraction and max volumetric speed. Under Filament, the new What worked button on a spool shows the settings behind its good prints, the ones that only ever failed, and the last few prints. It belongs to the filament rather than the roll, so a new spool of the same brand, material and colour starts with everything the last one learned, and adding one fills in its temperatures.',
+      'Multi-colour prints come off every spool they used. When the sliced file used several slots, Log a print shows a row per colour with the grams from the slicer and the spool most likely in that slot. Any print can be split by hand with Used more than one spool?, and editing or deleting it puts the grams back spool by spool. Prints logged by the printer itself still come off one spool, because the printer only reports a total.',
+      'Adding a spool: Remaining follows the net weight instead of staying at 1000 g, the common sizes are one click, and Material is a proper dropdown. It used to only suggest materials matching what was already typed, so a new spool offered PLA types and nothing else.',
+      'Sliced files are read more carefully. A file from a printer with several slots used to report the first slot\'s grams, which could be zero or a spool the print never touched; it now reports the total. The bed temperature is the one for the plate the file was sliced for, and Cura files, which write no temperatures in their comments, get them from the gcode itself. The first scan after updating re-reads your sliced files to pick all this up, so it takes longer than usual.'
+    ]],
     ['0.3.6', [
       'In the light theme, previews from sliced files are no longer black tiles. The thumbnail a slicer saves in a gcode or 3MF has a clear background, and Printery used to paint the dark theme\'s grey behind it. It now leaves it clear, the way rendered previews already were. Previews made before this keep their dark background until you press Settings, Rebuild previews, which now finds and redraws them. Covers you picked yourself are left alone.',
       'Pick several models in the library and you can now queue them all at once, or move them all to quarantine from More. Queue asks its questions once and adds a row for each, skipping any already waiting unless you untick that.',
