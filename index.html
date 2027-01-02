@@ -1687,6 +1687,18 @@ function pvWorkerMain(){
     if(g.retract == null) g.retract = at(/;\s*retract_length\s*=\s*([^\n]+)/i, true);
     g.maxVol = at(/;\s*filament_max_volumetric_speed\s*=\s*([^\n]+)/i, true);
     for(const k of ['filProfile','plate','flow','pa','retract','maxVol']) if(g[k] == null) delete g[k];
+    /* Cura writes no temperatures in its comments, only in the gcode itself,
+       so a Cura print had nothing for What worked to learn from. The start
+       code often warms up in steps (Elegoo's goes to 140 to stop oozing while
+       the bed heats, then 250), so it is the highest setting before the first
+       layer, not the first. Only used when the comments said nothing. */
+    const lay = head.search(/^;(?:LAYER:0|LAYER_CHANGE)/m);
+    const start = head.slice(0, lay > 0 ? lay : 30000);
+    const heat = re=>{ let top = 0, m; while((m = re.exec(start))) top = Math.max(top, +m[1]); return top > 0 ? top : null; };
+    if(g.nozzleT == null) g.nozzleT = heat(/^M10[49][^\n;]*?\bS(\d+)/gm);
+    if(g.bedT == null) g.bedT = heat(/^M1(?:40|90)[^\n;]*?\bS(\d+)/gm);
+    if(g.nozzleT == null) delete g.nozzleT;
+    if(g.bedT == null) delete g.bedT;
 
     let t = null;
     // PrusaSlicer "; estimated printing time (normal mode) = 2h 22m 8s"
@@ -4989,7 +5001,8 @@ const Prints = {
           '<option value="'+U.attr(x.id)+'"'+((p?p.modelId:modelId)===x.id?' selected':'')+'>'+U.esc(x.name)+'</option>').join('');
 
     Modal.open(p ? 'Edit print' : 'Log a print',
-      '<div class="f"><label>Model</label><select id="pModel">'+modelOpts+'</select></div>'+
+      '<div class="f"><label for="pModel">Model</label><select id="pModel"'+(p && p.set ? '' : ' onchange="PV.Prints.showSet(this.value)"')+'>'+modelOpts+'</select>'+
+        '<div class="hint" id="pSet">'+Prints.setLine(p && p.set ? p.set : Prints.settingsFor(m && m.id), !(p && p.set))+'</div></div>'+
       '<div class="fr3">'+
         '<div class="f"><label>Date</label><input type="date" id="pDate" value="'+U.attr(p?p.date:U.today())+'"></div>'+
         '<div class="f"><label>Result</label><select id="pResult">'+
@@ -5078,6 +5091,17 @@ const Prints = {
      gets the model's newest sliced file, which is nearly always the one that
      was printed. */
   SET_KEYS: ['filProfile','nozzleT','bedT','plate','flow','pa','retract','maxVol','layerH','slicer'],
+  // One line for the print dialog, so a wrong guess can be seen
+  setLine(s, guess){
+    if(!s) return '';
+    const bits = [Filament.setText(s)];
+    if(s.flow != null) bits.push('flow '+s.flow);
+    if(s.pa != null) bits.push('PA '+s.pa);
+    if(s.plate) bits.push(s.plate);
+    return (guess ? 'Will be saved as sliced with ' : 'Sliced with ')+U.esc(bits.join(', '))+
+      (guess ? ', from this model\'s newest sliced file.' : '.');
+  },
+  showSet(modelId){ const el = document.getElementById('pSet'); if(el) el.innerHTML = Prints.setLine(Prints.settingsFor(modelId), true); },
   settingsOf(g){
     if(!g) return null;
     const s = {};
@@ -8397,6 +8421,12 @@ const Demo = {
 
   _rng(seed){ let s = seed>>>0; return ()=>{ s = (s*1664525 + 1013904223)>>>0; return s/4294967296; }; },
   _date(now, back){ return new Date(now - back*86400000).toISOString().slice(0,10); },
+  // nozzle, bed, flow and max volumetric speed for a demo material
+  _temps(mat){
+    const m = String(mat||'').toUpperCase();
+    return m.indexOf('PETG') === 0 ? [240, 80, 0.95, 12] : m.indexOf('TPU') === 0 ? [228, 40, 1, 3.5]
+         : m.indexOf('ASA') === 0 ? [255, 100, 0.96, 15] : [220, 60, 0.98, 21];
+  },
 
   async seed(){
     const now = Date.now(), day = 86400000, rnd = Demo._rng(20260814);
@@ -8488,7 +8518,7 @@ const Demo = {
       ['df8','Polymaker','ASA','White','#f2f2f0',1000,1000,32]
     ].map(r=>({id:r[0], brand:r[1], material:r[2], colorName:r[3], colorHex:r[4],
       spoolWeightG:r[5], remainingG:r[6], costPerKg:r[7], diameter:1.75,
-      tempNozzle: r[2].indexOf('PETG')===0 ? 240 : 215, tempBed: r[2].indexOf('PETG')===0 ? 80 : 60,
+      tempNozzle: Demo._temps(r[2])[0], tempBed: Demo._temps(r[2])[1],
       notes:'', archived:false, printer: r[0]==='df8' ? 'Voron 2.4' : 'Bambu A1'}));
 
     const prints = [];
@@ -8517,8 +8547,7 @@ const Demo = {
     prints.forEach((p, j)=>{
       const fil = filaments.find(f=>f.id === p.filamentId);
       const m = (fil.material || '').toUpperCase();
-      const base = m.indexOf('PETG') === 0 ? [240, 80, 0.95, 12] : m.indexOf('TPU') === 0 ? [228, 40, 1, 3.5]
-                 : m.indexOf('ASA') === 0 ? [255, 100, 0.96, 15] : [220, 60, 0.98, 21];
+      const base = Demo._temps(m);
       const voron = p.printer === 'Voron 2.4';
       p.set = {filProfile: fil.brand+' '+fil.material+' @'+p.printer, nozzleT: base[0] - (p.result === 'fail' ? 10 : 0),
         bedT: base[1], plate: voron ? 'Textured PEI Plate' : 'Cool Plate', flow: base[2], pa: voron ? 0.035 : 0.02,
