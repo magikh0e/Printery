@@ -5079,29 +5079,45 @@ const Prints = {
      blank rather than taking grams off the wrong spool. Rows can be edited,
      added for a slicer that does not say, and removed; below two rows it is
      an ordinary one-spool print again. The spool with the most grams stays
-     the print's main spool, so everything that reads one spool still works. */
-  guessSlots(slots){
+     the print's main spool, so everything that reads one spool still works.
+
+     opt.main is a spool already chosen for the job, on a queue row, and it
+     takes the colour the file uses most of. opt.prefer is the spools marked
+     loaded in the printer that ran it; they win a close call over a spool of
+     the same colour sitting on a shelf. */
+  guessSlots(slots, opt){
+    opt = opt || {};
     const active = Store.filaments.filter(f=>!f.archived);
     const taken = new Set();
     const dist = (a, b)=>{ const x = U.hex2rgb(a), y = U.hex2rgb(b); return Math.sqrt(x.reduce((s,v,i)=>s + (v-y[i])*(v-y[i]), 0)); };
-    return slots.map(sl=>{
+    let big = -1;
+    if(opt.main && Store.filament(opt.main)){
+      big = slots.reduce((b, s, i)=>(s.grams || 0) > (slots[b].grams || 0) ? i : b, 0);
+      taken.add(opt.main);
+    }
+    return slots.map((sl, i)=>{
+      const row = {filamentId: '', grams: sl.grams, color: sl.color, material: sl.material, slot: sl.slot};
+      if(i === big){ row.filamentId = opt.main; return row; }
       const mat = (sl.material || '').toLowerCase();
-      let pick = null, bestD = 1e9;
+      let pick = null, bestD = 1e9, bestR = 1e9;
       active.forEach(f=>{
         const fm = (f.material || '').toLowerCase();
         if(!mat || !fm || !(fm === mat || fm.indexOf(mat) === 0 || mat.indexOf(fm) === 0)) return;
-        const d = (sl.color && f.colorHex ? dist(sl.color, f.colorHex) : 100) + (taken.has(f.id) ? 1000 : 0);
-        if(d < bestD){ bestD = d; pick = f; }
+        const d = sl.color && f.colorHex ? dist(sl.color, f.colorHex) : 100;
+        const r = d + (taken.has(f.id) ? 1000 : 0) + (opt.prefer && !opt.prefer.has(f.id) ? 60 : 0);
+        if(r < bestR){ bestR = r; bestD = d; pick = f; }
       });
-      if(!pick || bestD > 150) pick = null; else taken.add(pick.id);
-      return {filamentId: pick ? pick.id : '', grams: sl.grams, color: sl.color, material: sl.material, slot: sl.slot};
+      if(pick && bestD <= 150 && !taken.has(pick.id)){ row.filamentId = pick.id; taken.add(pick.id); }
+      return row;
     });
   },
   useRow(u){
     const f = u.filamentId ? Store.filament(u.filamentId) : null;
     const col = u.color || (f && f.colorHex) || '';
     const lab = u.slot ? 'Slot '+u.slot+(u.material ? ' · '+u.material : '') : 'Spool';
-    return '<div class="urow">'+
+    // the slot it came from rides along, so saving the dialog does not forget it
+    return '<div class="urow"'+(u.slot ? ' data-slot="'+U.attr(u.slot)+'"' : '')+
+      (u.color ? ' data-col="'+U.attr(u.color)+'"' : '')+(u.material ? ' data-mat="'+U.attr(u.material)+'"' : '')+'>'+
       '<span class="sw" style="background:'+U.attr(col || 'transparent')+(col ? '' : ';border:1px dashed var(--line2)')+'"></span>'+
       '<span class="ulab">'+U.esc(lab)+'</span>'+
       '<select class="uFil" aria-label="Spool for '+U.attr(lab)+'" onchange="PV.Prints.syncUses()"><option value="">(not tracked)</option>'+Prints.spoolOpts(u.filamentId)+'</select>'+
@@ -5146,8 +5162,12 @@ const Prints = {
   },
   readUses(all){
     const rows = Array.from(document.querySelectorAll('#pUses .urow')).map(el=>{
-      const g = parseFloat(el.querySelector('.uG').value);
-      return {filamentId: el.querySelector('.uFil').value, grams: isFinite(g) ? Math.round(g * 10) / 10 : null};
+      const g = parseFloat(el.querySelector('.uG').value), d = el.dataset;
+      const r = {filamentId: el.querySelector('.uFil').value, grams: isFinite(g) ? Math.round(g * 10) / 10 : null};
+      if(d.slot) r.slot = +d.slot;
+      if(d.col) r.color = d.col;
+      if(d.mat) r.material = d.mat;
+      return r;
     });
     return all ? rows : rows.filter(r=>r.filamentId || r.grams);
   },
@@ -6355,6 +6375,21 @@ const Monitor = {
     const mm3 = mm * Math.PI * Math.pow(1.75/2, 2);
     return Math.round((mm3 / 1000) * Monitor.density(material) * 10) / 10;
   },
+  /* A multi-colour job. The printer reports one length for the whole run and
+     the sliced file says how the colours shared it, so each slot gets its part
+     of what the printer actually pushed through. A job stopped halfway takes
+     about half from each, which is closer than the file's full numbers would
+     be. The shares go by length, not grams, so a PETG slot in a PLA job is
+     not miscounted by the difference in weight. */
+  share(rows, mm){
+    const len = rows.map(r=>(r.grams || 0) / Monitor.density(r.material));
+    const sum = len.reduce((s, x)=>s + x, 0);
+    if(!sum) return null;
+    return rows.map((r, i)=>{
+      const f = r.filamentId ? Store.filament(r.filamentId) : null;
+      return Object.assign({}, r, {grams: Monitor.grams(mm * len[i] / sum, (f && f.material) || r.material)});
+    });
+  },
 
   /* What a printer calls a job and what you called the model rarely match:
      "Thunderstorm_v4_PLA_41m29s.gcode" against "Super Loud 6 Tone Whistle -
@@ -6435,10 +6470,24 @@ const Monitor = {
     const guessed = file || queued ? null : Monitor.guessModel(base);
     const model = file ? Store.model(file.modelId) : (queued || guessed);
 
+    /* More than one colour in the file: a row per slot, each on the spool
+       most likely loaded in it, with the queue row's spool (if it named one)
+       on the colour used most. If no slot matches any spool it is logged the
+       one-spool way below, as it always was. */
+    const slots = (file && file.g && file.g.slots) || (!file && model && model.est && model.est.slots) || null;
+    let uses = null;
+    if(slots && slots.length > 1 && mm){
+      const loaded = new Set(Store.filaments.filter(f=>f.inUse && !f.archived && (!f.printer || f.printer === printer.name)).map(f=>f.id));
+      uses = Monitor.share(Prints.guessSlots(slots, {main: qrow && qrow.filamentId, prefer: loaded}), mm);
+      if(uses && !uses.some(u=>u.filamentId)) uses = null;
+    }
+    const total = uses ? Math.round(uses.reduce((s, u)=>s + (u.grams || 0), 0) * 10) / 10 : grams;
+    const loose = uses ? uses.filter(u=>!u.filamentId) : [];
+
     const rec = {
       id: U.id('pt'), modelId: model ? model.id : '', modelName: model ? model.name : U.titleize(U.stem(base)),
       date: U.today(), result: cancelled ? 'fail' : 'success',
-      printer: printer.name, grams: grams || null,
+      printer: printer.name, grams: total || null,
       timeMin: elapsed ? Math.round(elapsed/60) : null,
       jobFile: name,   // what the printer called it, so the same job is not logged twice
       set: (file && Prints.settingsOf(file.g)) || (model ? Prints.settingsFor(model.id) : null),
@@ -6446,13 +6495,30 @@ const Monitor = {
       material: '', notes: (cancelled ? 'Stopped early ('+now.state+')' : 'Logged automatically from '+printer.name)+
         (guessed ? ', matched to this model by name' : '')+
         (queued ? ', started from the queue' : '')+
+        (uses ? ', split across the colours by the sliced file'+
+          (loose.length ? ' (no spool matched slot '+loose.map(u=>u.slot).join(', ')+')' : '') : '')+
         (now.message ? ': '+now.message : ''),
       auto: true
     };
     await Store.put('prints', rec);
 
+    let spools = 0;
+    if(uses){
+      // each spool loses its own share
+      for(const u of uses){
+        const f = u.filamentId ? Store.filament(u.filamentId) : null;
+        if(!f || !u.grams) continue;
+        f.remainingG = Math.max(0, Math.round(((f.remainingG || 0) - u.grams) * 10) / 10);
+        await Store.put('filaments', f);
+        spools++;
+      }
+      const main = U.sortBy(uses.filter(u=>u.filamentId), u=>u.grams || 0, 'desc')[0];
+      rec.uses = uses; rec.filamentId = main.filamentId;
+      rec.material = (Store.filament(main.filamentId) || {}).material || '';
+      await Store.put('prints', rec);
+    }
     // take it off the spool if one is marked in use
-    if(spool && grams){
+    else if(spool && grams){
       // to a tenth, or repeated subtraction leaves 763.5999999999999 on the spool
       spool.remainingG = Math.max(0, Math.round(((spool.remainingG || 0) - grams) * 10) / 10);
       rec.filamentId = spool.id; rec.material = spool.material || '';
@@ -6482,7 +6548,8 @@ const Monitor = {
     delete Monitor._job[printer.id];
     UI.render();
     Toast.ok((cancelled ? 'Logged a stopped print' : 'Logged '+(model ? model.name : U.titleize(U.stem(base))))+
-      ' on '+printer.name+(grams ? ', '+grams+'g' : '')+(spool && grams ? ' off '+spool.brand+' '+spool.material : '')+
+      ' on '+printer.name+(total ? ', '+total+'g' : '')+
+      (uses ? (spools ? ' off '+(spools === 1 ? 'one spool' : spools+' spools') : '') : (spool && grams ? ' off '+spool.brand+' '+spool.material : ''))+
       (qrow && !cancelled ? (qrow.status === 'done' ? ', and took it off the queue'
                                                     : ', '+qrow.doneQty+' of '+qrow.qty+' done') : ''));
   },
@@ -6752,18 +6819,33 @@ const Queue = {
     const b = document.querySelector('.qcard [onclick*="'+id+'"][onclick*="move"]'); if(b) b.focus();
   },
   /* What the queued rows need from each spool you picked for them, against
-     what that spool has left. The empty queue promised this and nothing did it. */
+     what that spool has left. The empty queue promised this and nothing did it.
+
+     A multi-colour job needs every colour in it, not just the spool on its
+     row. The row's spool is counted for the colour the file uses most, and
+     the others go to the spools that match them by colour and material, the
+     same guess the print log makes. A spool only in the list by that guess
+     says so, so a wrong match is easy to spot. */
   shortfall(pending){
     const need = new Map();
+    const add = (fid, g, guess)=>{
+      const n = need.get(fid) || {g: 0, guess: true};
+      n.g += g; n.guess = n.guess && guess; need.set(fid, n);
+    };
     pending.forEach(q=>{
-      const m = Store.model(q.modelId), g = (m && m.est && m.est.grams) || 0;
-      if(q.filamentId && g) need.set(q.filamentId, (need.get(q.filamentId)||0) + g*Queue.left(q));
+      const m = Store.model(q.modelId), est = (m && m.est) || {}, left = Queue.left(q);
+      if(est.slots && est.slots.length > 1){
+        Prints.guessSlots(est.slots, {main: q.filamentId}).forEach(u=>{
+          if(u.filamentId && u.grams) add(u.filamentId, u.grams * left, u.filamentId !== q.filamentId);
+        });
+      } else if(q.filamentId && est.grams) add(q.filamentId, est.grams * left, false);
     });
     if(!need.size) return '';
-    return '<div class="q-short">'+[...need.entries()].map(([fid, g])=>{
+    return '<div class="q-short">'+[...need.entries()].map(([fid, n])=>{
       const f = Store.filament(fid); if(!f) return '';
-      const short = g > (f.remainingG||0);
-      return '<b>'+U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:''))+'</b>: '+U.num(g,0)+' g queued, '+
+      const g = n.g, short = g > (f.remainingG||0);
+      return '<b>'+U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:''))+'</b>: '+U.num(g,0)+' g queued'+
+        (n.guess ? ' (matched by colour)' : '')+', '+
         '<span'+(short?' class="bad"':'')+'>'+U.num(f.remainingG||0,0)+' g left'+(short?', not enough':'')+'</span>';
     }).filter(Boolean).join('<br>')+'</div>';
   },
@@ -6775,7 +6857,11 @@ const Queue = {
     const left = Queue.left(q);
     const logThen = (after)=>{
       Prints.log(q.modelId, null, after);
-      setTimeout(()=>{ const f=document.getElementById('pFil'); if(f && q.filamentId) f.value=q.filamentId;
+      setTimeout(()=>{
+        // a multi-colour job: the row's spool goes on the colour used most
+        const est = (Store.model(q.modelId) || {}).est || {};
+        if(q.filamentId && document.querySelector('#pUses .urow') && est.slots) Prints.setSplit(Prints.guessSlots(est.slots, {main: q.filamentId}));
+        else { const f=document.getElementById('pFil'); if(f && q.filamentId) f.value=q.filamentId; }
         const p=document.getElementById('pPrinter'); if(p && q.printer) p.value=q.printer; }, 60);
     };
     const one = async ()=>{ q.doneQty = (q.doneQty||0) + 1; if(Queue.left(q) <= 0) return Queue.close(q); await Store.put('queue', q); };
