@@ -4852,6 +4852,18 @@ const Viewer = {
    ============================================================ */
 const RESULTS = [['success','Success','ok'],['partial','Partial / usable','warn'],['fail','Failed','bad']];
 const MATERIALS = ['PLA','PLA+','PETG','ABS','ASA','TPU','Nylon','PC','PVA','HIPS','PLA-CF','PETG-CF','PA-CF','Resin'];
+/* Material as a dropdown. It was a text box with suggestions, and a browser
+   only suggests what matches the text already in the box, so a spool that
+   started out as PLA offered PLA, PLA+ and PLA-CF and nothing else. The list
+   is the usual materials, then any your spools already use, then whatever
+   this record says, and Other lets you type one that is not there. */
+function matSelect(id, value, attrs, blank){
+  const all = U.uniq(MATERIALS.concat(Store.filaments.map(f=>f.material).filter(Boolean), value ? [value] : []));
+  return '<select id="'+id+'"'+(attrs||'')+' onchange="if(this.value===\'__other\')PV.Filament.matOther(this)">'+
+    (blank ? '<option value="">Not set</option>' : '')+
+    all.map(m=>'<option value="'+U.attr(m)+'"'+(m === value ? ' selected' : '')+'>'+U.esc(m)+'</option>').join('')+
+    '<option value="__other">Other...</option></select>';
+}
 
 const Prints = {
   filter:{printer:'', result:''},
@@ -4992,8 +5004,7 @@ const Prints = {
           U.esc(f.brand+' '+f.material+(f.colorName?', '+f.colorName:'')+'  ('+U.num(f.remainingG,0)+'g left)')+'</option>').join('')+
         '</select></div>'+
       '<div class="fr3">'+
-        '<div class="f"><label>Material</label><input id="pMaterial" list="matList" value="'+U.attr(p?p.material:(est.material||''))+'">'+
-          '<datalist id="matList">'+MATERIALS.map(x=>'<option value="'+x+'">').join('')+'</datalist></div>'+
+        '<div class="f"><label for="pMaterial">Material</label>'+matSelect('pMaterial', p ? p.material : (est.material||''), '', true)+'</div>'+
         '<div class="f"><label>Layer height (mm)</label><input type="number" step="0.01" id="pLayer" value="'+U.attr(p?p.layerH:(est.layerH||''))+'"></div>'+
         '<div class="f"><label>Nozzle (mm)</label><input type="number" step="0.05" id="pNozzle" value="'+U.attr(p?p.nozzle:(est.nozzle||''))+'"></div>'+
       '</div>'+
@@ -5180,6 +5191,13 @@ const Filament = {
   toggleArch(){ Filament._arch = !Filament._arch; UI.render(); },
   pct(f){ const w = f.spoolWeightG||1000; return U.clamp(Math.round((f.remainingG||0)/w*100), 0, 100); },
   label(f){ return [f.brand, f.material, f.colorName].filter(Boolean).join(' ') || 'This spool'; },
+  // Other... in a material dropdown: swap it for a text box under the same id
+  matOther(sel){
+    const inp = document.createElement('input');
+    inp.id = sel.id; inp.placeholder = 'Type the material';
+    if(sel.getAttribute('oninput')) inp.setAttribute('oninput', sel.getAttribute('oninput'));
+    sel.replaceWith(inp); inp.focus();
+  },
 
   /* A spool is one roll of a filament. What printing it teaches you belongs
      to the filament, so the next roll of the same brand, material and colour
@@ -5334,8 +5352,7 @@ const Filament = {
       '<div class="fr">'+
         '<div class="f"><label>Brand</label><input id="fBrand" value="'+U.attr(f?f.brand:'')+'" placeholder="Polymaker" list="brandList"'+learnIn+'>'+
           '<datalist id="brandList">'+U.uniq(Store.filaments.map(x=>x.brand).filter(Boolean)).map(b=>'<option value="'+U.attr(b)+'">').join('')+'</datalist></div>'+
-        '<div class="f"><label>Material</label><input id="fMat" value="'+U.attr(f?f.material:'PLA')+'" list="matList2"'+learnIn+'>'+
-          '<datalist id="matList2">'+MATERIALS.map(x=>'<option value="'+x+'">').join('')+'</datalist></div>'+
+        '<div class="f"><label for="fMat">Material</label>'+matSelect('fMat', f ? f.material : 'PLA', learnIn)+'</div>'+
       '</div>'+
       '<div class="fr">'+
         '<div class="f"><label>Color name</label><input id="fColor" value="'+U.attr(f?f.colorName:'')+'" placeholder="Galaxy Black"'+learnIn+'></div>'+
